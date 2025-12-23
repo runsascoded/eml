@@ -23,9 +23,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 import uvicorn
 
 from .config import get_eml_root
-from .index import FileIndex
-from .pulls import get_pulls_db
+from .index import FileIndex, IndexedFile
 from .syncs import get_syncs_db
+from .uids import get_uids_db
 
 
 app = FastAPI(title="EML Status")
@@ -91,7 +91,7 @@ def api_health():
 def api_folders(account: str | None = None):
     """Get list of folders with activity."""
     root = get_root()
-    with get_pulls_db(root) as db:
+    with get_syncs_db(root) as db:
         folders = db.get_folders_with_activity(account=account)
         return {
             "folders": [
@@ -105,11 +105,11 @@ def api_folders(account: str | None = None):
 def api_status(account: str = "y", folder: str | None = None):
     """Get UID status summary. If folder is None, aggregate across all folders."""
     root = get_root()
-    pulls_db_path = root / ".eml" / "pulls.db"
-    if not pulls_db_path.exists():
-        return JSONResponse({"error": "No pulls.db found"}, status_code=404)
+    uids_db_path = root / ".eml" / "uids.db"
+    if not uids_db_path.exists():
+        return JSONResponse({"error": "No uids.db found"}, status_code=404)
 
-    with get_pulls_db(root) as db:
+    with get_uids_db(root) as db:
         if folder is None:
             # Aggregate across all folders for this account
             cur = db.conn.execute(
@@ -119,7 +119,7 @@ def api_status(account: str = "y", folder: str | None = None):
             server_count = cur.fetchone()[0] or 0
 
             cur = db.conn.execute(
-                "SELECT SUM(cnt) FROM (SELECT COUNT(*) as cnt FROM pulled_messages WHERE account = ? GROUP BY folder)",
+                "SELECT SUM(cnt) FROM (SELECT COUNT(*) as cnt FROM pulled_uids WHERE account = ? GROUP BY folder)",
                 (account,)
             )
             pulled_count = cur.fetchone()[0] or 0
@@ -143,12 +143,8 @@ def api_status(account: str = "y", folder: str | None = None):
         uidvalidity = db.get_uidvalidity(account, folder)
         if not uidvalidity:
             # Try server_folders
-            cur = db.conn.execute(
-                "SELECT uidvalidity FROM server_folders WHERE account = ? AND folder = ?",
-                (account, folder)
-            )
-            row = cur.fetchone()
-            uidvalidity = row["uidvalidity"] if row else None
+            info = db.get_server_folder_info(account, folder)
+            uidvalidity = info[0] if info else None
 
         if not uidvalidity:
             return JSONResponse({"error": f"No data for {account}/{folder}"}, status_code=404)
@@ -174,18 +170,13 @@ def api_status(account: str = "y", folder: str | None = None):
 def api_folder_stats(account: str = "y"):
     """Get per-folder UID stats: pulled vs server counts for each folder."""
     root = get_root()
-    pulls_db_path = root / ".eml" / "pulls.db"
     uids_db_path = root / ".eml" / "uids.db"
-    if not pulls_db_path.exists() and not uids_db_path.exists():
-        return JSONResponse({"error": "No pulls.db or uids.db found"}, status_code=404)
+    if not uids_db_path.exists():
+        return JSONResponse({"error": "No uids.db found"}, status_code=404)
 
-    with get_pulls_db(root) as db:
-        # Determine which connection to use for UID queries
-        # PullsDB delegates to UidsDB when uids.db exists
-        uids_conn = db.uids_db.conn if db.uids_db else db.conn
-
-        # Get pulled counts per folder (from uids.db if available)
-        cur = uids_conn.execute(
+    with get_uids_db(root) as db:
+        # Get pulled counts per folder
+        cur = db.conn.execute(
             """
             SELECT folder, COUNT(*) as pulled
             FROM pulled_uids
@@ -197,8 +188,8 @@ def api_folder_stats(account: str = "y"):
         )
         pulled_by_folder = {row["folder"]: row["pulled"] for row in cur.fetchall()}
 
-        # Get server UID counts per folder (from uids.db if available)
-        cur = uids_conn.execute(
+        # Get server UID counts per folder
+        cur = db.conn.execute(
             """
             SELECT folder, COUNT(*) as server
             FROM server_uids
@@ -234,7 +225,7 @@ def api_folder_stats(account: str = "y"):
 def api_histogram(account: str | None = None, folder: str | None = None, hours: int = 24):
     """Get hourly activity histogram with new vs deduped vs failed breakdown."""
     root = get_root()
-    with get_pulls_db(root) as db:
+    with get_syncs_db(root) as db:
         data = db.get_activity_by_hour(account=account, folder=folder, limit_hours=hours)
         return {
             "hours": hours,
@@ -246,24 +237,38 @@ def api_histogram(account: str | None = None, folder: str | None = None, hours: 
 def api_recent(limit: int = 20, account: str | None = None, folder: str | None = None):
     """Get recent activity (all pulls, including skipped/deduped and failures)."""
     root = get_root()
-    with get_pulls_db(root) as db:
-        # Get recent pulls - new files, deduped, and failures
-        # with_path_only=False includes skipped (deduped) and failed entries
-        pulls = db.get_recent_pulls(limit=limit, account=account, folder=folder, with_path_only=False)
-        return {
-            "pulls": [
-                {
-                    "uid": p.uid,
-                    "folder": p.folder,
-                    "path": p.local_path,
-                    "pulled_at": p.pulled_at.isoformat(),
-                    "status": p.status,  # 'new', 'skipped', or 'failed'
-                    "subject": p.subject,
-                    "msg_date": p.msg_date,
-                }
-                for p in pulls
-            ]
-        }
+
+    # Get recent sync messages from syncs.db
+    with get_syncs_db(root) as syncs_db:
+        messages = syncs_db.get_recent_sync_messages(limit=limit, account=account, folder=folder)
+
+    # Enrich with subject/date from index.db if available
+    path_to_index: dict[str, IndexedFile] = {}
+    paths_to_lookup = [m.path for m in messages if m.path]
+    if paths_to_lookup:
+        with get_index_db(root) as index_db:
+            for path in paths_to_lookup:
+                info = index_db.get_by_path(path)
+                if info:
+                    path_to_index[path] = info
+
+    # Map result to status for backwards compatibility
+    result_to_status = {"fetched": "new", "skipped": "skipped", "failed": "failed"}
+
+    return {
+        "pulls": [
+            {
+                "uid": m.uid,
+                "folder": m.folder,
+                "path": m.path,
+                "pulled_at": m.synced_at.isoformat(),
+                "status": result_to_status.get(m.result, m.result),
+                "subject": path_to_index[m.path].subject if m.path and m.path in path_to_index else None,
+                "msg_date": path_to_index[m.path].date.isoformat() if m.path and m.path in path_to_index and path_to_index[m.path].date else None,
+            }
+            for m in messages
+        ]
+    }
 
 
 @app.get("/api/email/{path:path}")
@@ -499,30 +504,38 @@ def api_sync_run_detail(run_id: int, message_status: str | None = None, limit: i
 def api_folder_detail(account: str, folder: str, recent_limit: int = 50, runs_limit: int = 10):
     """Get folder detail: recent messages and sync runs for a specific folder."""
     root = get_root()
-    with get_pulls_db(root) as db:
-        # Get status
-        uidvalidity = db.get_uidvalidity(account, folder)
+
+    # Get UID status from uids.db
+    with get_uids_db(root) as uids_db:
+        uidvalidity = uids_db.get_uidvalidity(account, folder)
         if not uidvalidity:
-            cur = db.conn.execute(
-                "SELECT uidvalidity FROM server_folders WHERE account = ? AND folder = ?",
-                (account, folder)
-            )
-            row = cur.fetchone()
-            uidvalidity = row["uidvalidity"] if row else None
+            info = uids_db.get_server_folder_info(account, folder)
+            uidvalidity = info[0] if info else None
 
-        server_count = db.get_server_uid_count(account, folder) if uidvalidity else 0
-        pulled_count = db.get_pulled_count(account, folder, uidvalidity) if uidvalidity else 0
+        server_count = uids_db.get_server_uid_count(account, folder) if uidvalidity else 0
+        pulled_count = uids_db.get_pulled_count(account, folder, uidvalidity) if uidvalidity else 0
 
-        # Get recent messages
-        pulls = db.get_recent_pulls(
-            limit=recent_limit, account=account, folder=folder, with_path_only=False
-        )
-
-    # Get sync runs for this folder from syncs.db
+    # Get recent sync messages and runs from syncs.db
     with get_syncs_db(root) as syncs_db:
+        messages = syncs_db.get_recent_sync_messages(
+            limit=recent_limit, account=account, folder=folder
+        )
         runs = syncs_db.get_recent_sync_runs(
             limit=runs_limit, account=account, folder=folder
         )
+
+    # Enrich messages with subject/date from index.db
+    path_to_index: dict[str, IndexedFile] = {}
+    paths_to_lookup = [m.path for m in messages if m.path]
+    if paths_to_lookup:
+        with get_index_db(root) as index_db:
+            for path in paths_to_lookup:
+                info = index_db.get_by_path(path)
+                if info:
+                    path_to_index[path] = info
+
+    # Map result to status for backwards compatibility
+    result_to_is_new = {"fetched": True, "skipped": False, "failed": False}
 
     return {
             "account": account,
@@ -532,15 +545,15 @@ def api_folder_detail(account: str, folder: str, recent_limit: int = 50, runs_li
             "pulled_uids": pulled_count,
             "messages": [
                 {
-                    "uid": p.uid,
-                    "folder": p.folder,
-                    "path": p.local_path,
-                    "pulled_at": p.pulled_at.isoformat(),
-                    "is_new": p.status != "skipped",
-                    "subject": p.subject,
-                    "msg_date": p.msg_date,
+                    "uid": m.uid,
+                    "folder": m.folder,
+                    "path": m.path,
+                    "pulled_at": m.synced_at.isoformat(),
+                    "is_new": result_to_is_new.get(m.result, False),
+                    "subject": path_to_index[m.path].subject if m.path and m.path in path_to_index else None,
+                    "msg_date": path_to_index[m.path].date.isoformat() if m.path and m.path in path_to_index and path_to_index[m.path].date else None,
                 }
-                for p in pulls
+                for m in messages
             ],
             "sync_runs": [
                 {
@@ -784,7 +797,7 @@ def api_cleanup_stale_runs(max_age_minutes: int = 60):
         max_age_minutes: Consider runs stale if started more than this many minutes ago (default: 60)
     """
     root = get_root()
-    with get_pulls_db(root) as db:
+    with get_syncs_db(root) as db:
         count = db.cleanup_stale_runs(max_age_minutes)
         return {"status": "ok", "cleaned": count}
 
@@ -1153,10 +1166,10 @@ async def api_stream(request: Request):
             root = get_root()
             events = []
 
-            # Check for new pulls by comparing max(pulled_at)
+            # Check for new pulls by comparing max(synced_at) from sync_run_messages
             try:
-                with get_pulls_db(root) as db:
-                    cur = db.conn.execute("SELECT MAX(pulled_at) as max_at FROM pulled_messages")
+                with get_syncs_db(root) as db:
+                    cur = db.conn.execute("SELECT MAX(synced_at) as max_at FROM sync_run_messages")
                     row = cur.fetchone()
                     current_max = row["max_at"] if row else None
 

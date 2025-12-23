@@ -45,6 +45,17 @@ class SyncRunMessage:
     message_id: str | None  # email Message-ID header
 
 
+@dataclass
+class RecentSyncMessage:
+    """Recent sync message with folder context for API display."""
+    uid: int
+    folder: str
+    path: str | None
+    synced_at: datetime
+    result: str  # 'fetched', 'skipped', 'failed'
+    error: str | None
+
+
 class SyncsDB:
     """SQLite database for tracking sync operations.
 
@@ -449,6 +460,179 @@ class SyncsDB:
             SELECT COUNT(*) FROM sync_run_messages {where}
         """, params)
         return cur.fetchone()[0]
+
+    def get_activity_by_hour(
+        self,
+        account: str | None = None,
+        folder: str | None = None,
+        limit_hours: int = 24,
+    ) -> list[tuple[str, int, int, int]]:
+        """Get activity counts grouped by hour, split by new vs deduped vs failed.
+
+        Aggregates sync_runs data (not per-message) into hourly buckets.
+
+        Args:
+            account: Optional account filter
+            folder: Optional folder filter
+            limit_hours: How many hours back to include
+
+        Returns:
+            List of (hour_str, new_count, deduped_count, failed_count) tuples
+        """
+        cutoff = (datetime.now() - timedelta(hours=limit_hours)).isoformat()
+
+        conditions = ["started_at >= ?"]
+        params: list = [cutoff]
+        if account:
+            conditions.append("account = ?")
+            params.append(account)
+        if folder:
+            conditions.append("folder = ?")
+            params.append(folder)
+
+        where = f"WHERE {' AND '.join(conditions)}"
+
+        cur = self.conn.execute(f"""
+            SELECT
+                strftime('%Y-%m-%d %H:00', started_at) as hour,
+                SUM(fetched) as new_count,
+                SUM(skipped) as deduped_count,
+                SUM(failed) as failed_count
+            FROM sync_runs
+            {where}
+            GROUP BY hour
+            ORDER BY hour DESC
+        """, params)
+
+        return [(row["hour"], row["new_count"] or 0, row["deduped_count"] or 0, row["failed_count"] or 0) for row in cur]
+
+    def get_recent_messages(
+        self,
+        limit: int = 20,
+        account: str | None = None,
+        folder: str | None = None,
+    ) -> list[SyncRunMessage]:
+        """Get recent messages from sync runs.
+
+        Args:
+            limit: Max messages to return
+            account: Optional account filter
+            folder: Optional folder filter
+
+        Returns:
+            List of SyncRunMessage
+        """
+        conditions = []
+        params: list = []
+        if account:
+            conditions.append("r.account = ?")
+            params.append(account)
+        if folder:
+            conditions.append("r.folder = ?")
+            params.append(folder)
+
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        params.append(limit)
+
+        cur = self.conn.execute(f"""
+            SELECT m.run_id, m.uid, m.result, m.path, m.error, m.content_hash, m.message_id
+            FROM sync_run_messages m
+            JOIN sync_runs r ON m.run_id = r.id
+            {where}
+            ORDER BY r.started_at DESC, m.uid DESC
+            LIMIT ?
+        """, params)
+
+        return [
+            SyncRunMessage(
+                run_id=row["run_id"],
+                uid=row["uid"],
+                result=row["result"],
+                path=row["path"],
+                error=row["error"],
+                content_hash=row["content_hash"],
+                message_id=row["message_id"],
+            )
+            for row in cur
+        ]
+
+    def get_recent_sync_messages(
+        self,
+        limit: int = 20,
+        account: str | None = None,
+        folder: str | None = None,
+    ) -> list[RecentSyncMessage]:
+        """Get recent sync messages with folder context for API display.
+
+        Args:
+            limit: Max messages to return
+            account: Optional account filter
+            folder: Optional folder filter
+
+        Returns:
+            List of RecentSyncMessage with folder and timestamp
+        """
+        conditions = []
+        params: list = []
+        if account:
+            conditions.append("r.account = ?")
+            params.append(account)
+        if folder:
+            conditions.append("r.folder = ?")
+            params.append(folder)
+
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        params.append(limit)
+
+        cur = self.conn.execute(f"""
+            SELECT m.uid, r.folder, m.path, r.started_at, m.result, m.error
+            FROM sync_run_messages m
+            JOIN sync_runs r ON m.run_id = r.id
+            {where}
+            ORDER BY r.started_at DESC, m.uid DESC
+            LIMIT ?
+        """, params)
+
+        return [
+            RecentSyncMessage(
+                uid=row["uid"],
+                folder=row["folder"],
+                path=row["path"],
+                synced_at=datetime.fromisoformat(row["started_at"]),
+                result=row["result"],
+                error=row["error"],
+            )
+            for row in cur
+        ]
+
+
+    def get_folders_with_activity(
+        self,
+        account: str | None = None,
+    ) -> list[tuple[str, str, int]]:
+        """Get list of folders that have sync activity.
+
+        Returns:
+            List of (account, folder, message_count) tuples, sorted by count descending
+        """
+        if account:
+            cur = self.conn.execute("""
+                SELECT r.account, r.folder, COUNT(*) as cnt
+                FROM sync_run_messages m
+                JOIN sync_runs r ON m.run_id = r.id
+                WHERE r.account = ?
+                GROUP BY r.account, r.folder
+                ORDER BY cnt DESC
+            """, (account,))
+        else:
+            cur = self.conn.execute("""
+                SELECT r.account, r.folder, COUNT(*) as cnt
+                FROM sync_run_messages m
+                JOIN sync_runs r ON m.run_id = r.id
+                GROUP BY r.account, r.folder
+                ORDER BY cnt DESC
+            """)
+        return [(row["account"], row["folder"], row["cnt"]) for row in cur]
 
 
 def get_syncs_db(root: Path | None = None) -> SyncsDB:

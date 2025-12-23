@@ -348,7 +348,6 @@ class PullsDB:
             to_addr: To header (for search)
         """
         ts_dt = pulled_at or datetime.now()
-        ts = ts_dt.isoformat()
 
         # Record to UidsDB if available (critical UID tracking)
         if self._uids_db and status != "failed":
@@ -362,24 +361,6 @@ class PullsDB:
                 local_path=local_path,
                 pulled_at=ts_dt,
             )
-
-        # Also record to pulls.db for metadata/FTS if it exists
-        if self._conn:
-            thread_id = compute_thread_id(message_id, references, in_reply_to)
-            thread_slug = self._get_or_create_thread_slug(thread_id) if thread_id else None
-            self.conn.execute("""
-                INSERT OR REPLACE INTO pulled_messages
-                    (account, folder, uidvalidity, uid, content_hash, message_id, local_path, pulled_at,
-                     subject, msg_date, status, sync_run_id, error_message,
-                     in_reply_to, references_, thread_id, thread_slug, from_addr, to_addr)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                account, folder, uidvalidity, uid, content_hash,
-                message_id, local_path, ts, subject, msg_date, status, sync_run_id, error_message,
-                in_reply_to, references, thread_id, thread_slug, from_addr, to_addr
-            ))
-
-            self.conn.commit()
 
     def record_pulls_batch(
         self,
