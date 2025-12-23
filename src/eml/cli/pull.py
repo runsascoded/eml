@@ -21,7 +21,6 @@ from ..config import AccountConfig, PullFailure, find_eml_root, load_config, loa
 from ..imap import IMAPClient
 from ..index import FileIndex
 from ..layouts.path_template import content_hash
-from ..parsing import extract_body_text
 from ..pulls import PullsDB, get_pulls_db
 from ..storage import MessageStorage, get_msgs_db_path
 from ..syncs import SyncsDB, get_syncs_db
@@ -382,7 +381,6 @@ def pull(
                     if pulls_db:
                         msg_date = info.date.isoformat() if info.date else None
                         msg_status = "skipped" if existing_path else "new"
-                        body_text = extract_body_text(raw) if raw else None
                         pulls_db.record_pull(
                             account=account,
                             folder=src_folder,
@@ -397,7 +395,6 @@ def pull(
                             sync_run_id=sync_run_id,
                             from_addr=info.from_addr or None,
                             to_addr=info.to_addr or None,
-                            body_text=body_text,
                             in_reply_to=info.in_reply_to or None,
                             references=info.references or None,
                         )
