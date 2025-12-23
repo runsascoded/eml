@@ -5,8 +5,9 @@ fragile `last_uid` approach that lost track of gaps from failed fetches.
 
 Database architecture (post-migration):
 - uids.db: Critical UID tracking (Git-tracked, ~40MB for 65k messages)
-- pulls.db: Legacy database with metadata+FTS (being phased out)
-- index.db: File-based index (regenerable from .eml files)
+- syncs.db: Ephemeral sync run tracking (not Git-tracked)
+- index.db: File-based index with FTS (regenerable from .eml files)
+- pulls.db: Legacy database (being phased out, kept for backwards compat)
 
 For new installations, use `eml split-db` to migrate from pulls.db to uids.db.
 """
@@ -70,23 +71,6 @@ def compute_thread_id(
 
     # No threading info - this message IS the thread root
     return message_id
-
-
-@dataclass
-class SyncRun:
-    """Record of a sync operation (pull or push command)."""
-    id: int
-    operation: str  # 'pull' or 'push'
-    account: str
-    folder: str
-    started_at: datetime
-    ended_at: datetime | None
-    status: str  # 'running', 'completed', 'aborted', 'failed'
-    total: int  # total messages to process
-    fetched: int  # new messages fetched
-    skipped: int  # duplicates skipped
-    failed: int  # failures
-    error_message: str | None  # if aborted/failed, why
 
 
 @dataclass
@@ -206,27 +190,6 @@ class PullsDB:
         # First create all tables (CREATE TABLE IF NOT EXISTS is idempotent)
         self.conn.executescript("""
             PRAGMA foreign_keys = OFF;
-            -- Sync runs: first-class record of each pull/push operation
-            CREATE TABLE IF NOT EXISTS sync_runs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                operation TEXT NOT NULL,  -- 'pull' or 'push'
-                account TEXT NOT NULL,
-                folder TEXT NOT NULL,
-                started_at TEXT NOT NULL,
-                ended_at TEXT,
-                status TEXT NOT NULL DEFAULT 'running',  -- 'running', 'completed', 'aborted', 'failed'
-                total INTEGER DEFAULT 0,
-                fetched INTEGER DEFAULT 0,
-                skipped INTEGER DEFAULT 0,
-                failed INTEGER DEFAULT 0,
-                error_message TEXT
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_sync_runs_started
-                ON sync_runs(started_at DESC);
-
-            CREATE INDEX IF NOT EXISTS idx_sync_runs_account_folder
-                ON sync_runs(account, folder);
 
             CREATE TABLE IF NOT EXISTS pulled_messages (
                 account TEXT NOT NULL,
@@ -300,11 +263,6 @@ class PullsDB:
             );
         """)
 
-        # Create FTS5 virtual table for full-text search
-        # Using regular FTS5 (not external content) for simplicity and reliability.
-        # This duplicates searchable text but avoids sync complexity and corruption issues.
-        self._ensure_fts_table()
-
         # Migrations: add columns to existing tables (for databases created before these columns existed)
         # These run AFTER CREATE TABLE to avoid errors on fresh databases
         def _add_column_if_missing(table: str, column: str, col_type: str = "TEXT") -> None:
@@ -346,67 +304,6 @@ class PullsDB:
         except sqlite3.OperationalError:
             pass
 
-    def _ensure_fts_table(self) -> None:
-        """Ensure FTS5 table exists and is the correct type (regular, not external content).
-
-        Migrates from external content FTS to regular FTS if needed.
-        """
-        # Check if messages_fts exists and what type it is
-        cur = self.conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='messages_fts'"
-        )
-        row = cur.fetchone()
-
-        needs_recreate = False
-        if row:
-            sql = row[0] or ""
-            # Need to recreate if: external content table OR missing message_id column
-            if "content=" in sql or "content_rowid=" in sql:
-                needs_recreate = True
-            elif "message_id" not in sql:
-                needs_recreate = True
-
-        if needs_recreate:
-            self.conn.execute("DROP TABLE IF EXISTS messages_fts")
-            row = None
-
-        if not row or needs_recreate:
-            # Create regular FTS5 table with message_id for joining back to pulled_messages
-            self.conn.execute("""
-                CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                    message_id,
-                    subject,
-                    body_text,
-                    from_addr,
-                    to_addr
-                )
-            """)
-            self.conn.commit()
-
-    def insert_fts(
-        self,
-        message_id: str | None,
-        subject: str | None,
-        body_text: str | None,
-        from_addr: str | None,
-        to_addr: str | None,
-    ) -> None:
-        """Insert a message into the FTS index.
-
-        Args:
-            message_id: Message-ID header (for joining back to pulled_messages)
-            subject: Email subject
-            body_text: Plain text body
-            from_addr: From header
-            to_addr: To header
-        """
-        if not message_id:
-            return  # Can't index without message_id for join
-        self.conn.execute("""
-            INSERT INTO messages_fts(message_id, subject, body_text, from_addr, to_addr)
-            VALUES (?, ?, ?, ?, ?)
-        """, (message_id, subject, body_text, from_addr, to_addr))
-
     def record_pull(
         self,
         account: str,
@@ -428,7 +325,6 @@ class PullsDB:
         # Search fields
         from_addr: str | None = None,
         to_addr: str | None = None,
-        body_text: str | None = None,  # For FTS only (not stored in pulled_messages)
     ) -> None:
         """Record a pulled message (success or failure).
 
@@ -450,7 +346,6 @@ class PullsDB:
             references: References header (space-separated message-ids, for threading)
             from_addr: From header (for search)
             to_addr: To header (for search)
-            body_text: Plain text body (for FTS only, not stored in pulled_messages)
         """
         ts_dt = pulled_at or datetime.now()
         ts = ts_dt.isoformat()
@@ -483,10 +378,6 @@ class PullsDB:
                 message_id, local_path, ts, subject, msg_date, status, sync_run_id, error_message,
                 in_reply_to, references, thread_id, thread_slug, from_addr, to_addr
             ))
-
-            # Incremental FTS indexing - add to search index immediately
-            if status != "failed":
-                self.insert_fts(message_id, subject, body_text, from_addr, to_addr)
 
             self.conn.commit()
 
@@ -1022,286 +913,6 @@ class PullsDB:
         return cur.rowcount
 
     # -------------------------------------------------------------------------
-    # Sync runs - first-class tracking of pull/push operations
-    # -------------------------------------------------------------------------
-
-    def start_sync_run(
-        self,
-        operation: str,
-        account: str,
-        folder: str,
-        total: int = 0,
-    ) -> int:
-        """Start a new sync run and return its ID.
-
-        Args:
-            operation: 'pull' or 'push'
-            account: Account name
-            folder: Folder name
-            total: Total messages to process
-
-        Returns:
-            Sync run ID
-        """
-        now = datetime.now().isoformat()
-        cur = self.conn.execute("""
-            INSERT INTO sync_runs (operation, account, folder, started_at, status, total)
-            VALUES (?, ?, ?, ?, 'running', ?)
-        """, (operation, account, folder, now, total))
-        self.conn.commit()
-        return cur.lastrowid
-
-    def update_sync_run(
-        self,
-        sync_run_id: int,
-        total: int | None = None,
-        fetched: int | None = None,
-        skipped: int | None = None,
-        failed: int | None = None,
-    ) -> None:
-        """Update sync run progress.
-
-        Args:
-            sync_run_id: Sync run ID
-            total: Total messages (if updated)
-            fetched: New messages fetched
-            skipped: Duplicates skipped
-            failed: Failures
-        """
-        updates = []
-        params = []
-        if total is not None:
-            updates.append("total = ?")
-            params.append(total)
-        if fetched is not None:
-            updates.append("fetched = ?")
-            params.append(fetched)
-        if skipped is not None:
-            updates.append("skipped = ?")
-            params.append(skipped)
-        if failed is not None:
-            updates.append("failed = ?")
-            params.append(failed)
-
-        if updates:
-            params.append(sync_run_id)
-            self.conn.execute(f"""
-                UPDATE sync_runs SET {', '.join(updates)} WHERE id = ?
-            """, params)
-            self.conn.commit()
-
-    def end_sync_run(
-        self,
-        sync_run_id: int,
-        status: str,
-        error_message: str | None = None,
-    ) -> None:
-        """End a sync run.
-
-        Args:
-            sync_run_id: Sync run ID
-            status: Final status ('completed', 'aborted', 'failed')
-            error_message: Error message if aborted/failed
-        """
-        now = datetime.now().isoformat()
-        self.conn.execute("""
-            UPDATE sync_runs
-            SET ended_at = ?, status = ?, error_message = ?
-            WHERE id = ?
-        """, (now, status, error_message, sync_run_id))
-        self.conn.commit()
-
-    def get_sync_run(self, sync_run_id: int) -> SyncRun | None:
-        """Get a sync run by ID."""
-        cur = self.conn.execute("""
-            SELECT id, operation, account, folder, started_at, ended_at,
-                   status, total, fetched, skipped, failed, error_message
-            FROM sync_runs WHERE id = ?
-        """, (sync_run_id,))
-        row = cur.fetchone()
-        if not row:
-            return None
-        return SyncRun(
-            id=row["id"],
-            operation=row["operation"],
-            account=row["account"],
-            folder=row["folder"],
-            started_at=datetime.fromisoformat(row["started_at"]),
-            ended_at=datetime.fromisoformat(row["ended_at"]) if row["ended_at"] else None,
-            status=row["status"],
-            total=row["total"] or 0,
-            fetched=row["fetched"] or 0,
-            skipped=row["skipped"] or 0,
-            failed=row["failed"] or 0,
-            error_message=row["error_message"],
-        )
-
-    def get_recent_sync_runs(
-        self,
-        limit: int = 20,
-        offset: int = 0,
-        account: str | None = None,
-        folder: str | None = None,
-        operation: str | None = None,
-    ) -> list[SyncRun]:
-        """Get recent sync runs.
-
-        Args:
-            limit: Max number to return
-            offset: Number to skip (for pagination)
-            account: Optional account filter
-            folder: Optional folder filter
-            operation: Optional operation filter ('pull' or 'push')
-
-        Returns:
-            List of SyncRun objects, most recent first
-        """
-        conditions = []
-        params: list = []
-        if account:
-            conditions.append("account = ?")
-            params.append(account)
-        if folder:
-            conditions.append("folder = ?")
-            params.append(folder)
-        if operation:
-            conditions.append("operation = ?")
-            params.append(operation)
-
-        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-        params.extend([limit, offset])
-
-        cur = self.conn.execute(f"""
-            SELECT id, operation, account, folder, started_at, ended_at,
-                   status, total, fetched, skipped, failed, error_message
-            FROM sync_runs
-            {where}
-            ORDER BY started_at DESC
-            LIMIT ? OFFSET ?
-        """, params)
-
-        return [
-            SyncRun(
-                id=row["id"],
-                operation=row["operation"],
-                account=row["account"],
-                folder=row["folder"],
-                started_at=datetime.fromisoformat(row["started_at"]),
-                ended_at=datetime.fromisoformat(row["ended_at"]) if row["ended_at"] else None,
-                status=row["status"],
-                total=row["total"] or 0,
-                fetched=row["fetched"] or 0,
-                skipped=row["skipped"] or 0,
-                failed=row["failed"] or 0,
-                error_message=row["error_message"],
-            )
-            for row in cur
-        ]
-
-    def count_sync_runs(
-        self,
-        account: str | None = None,
-        folder: str | None = None,
-        operation: str | None = None,
-    ) -> int:
-        """Count total sync runs matching filters.
-
-        Args:
-            account: Optional account filter
-            folder: Optional folder filter
-            operation: Optional operation filter ('pull' or 'push')
-
-        Returns:
-            Total count of matching sync runs
-        """
-        conditions = []
-        params: list = []
-        if account:
-            conditions.append("account = ?")
-            params.append(account)
-        if folder:
-            conditions.append("folder = ?")
-            params.append(folder)
-        if operation:
-            conditions.append("operation = ?")
-            params.append(operation)
-
-        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-
-        cur = self.conn.execute(f"SELECT COUNT(*) FROM sync_runs {where}", params)
-        return cur.fetchone()[0]
-
-    def cleanup_stale_runs(self, max_age_minutes: int = 60) -> int:
-        """Mark stale running sync runs as aborted.
-
-        Args:
-            max_age_minutes: Consider runs stale if started more than this many minutes ago
-
-        Returns:
-            Number of runs marked as aborted
-        """
-        from datetime import timedelta
-        cutoff = (datetime.now() - timedelta(minutes=max_age_minutes)).isoformat()
-        cur = self.conn.execute("""
-            UPDATE sync_runs
-            SET status = 'aborted', ended_at = datetime('now'), error_message = 'Marked as stale (no completion)'
-            WHERE status = 'running' AND started_at < ?
-        """, (cutoff,))
-        self.conn.commit()
-        return cur.rowcount
-
-    def get_sync_run_messages(
-        self,
-        sync_run_id: int,
-        status: str | None = None,
-        limit: int = 100,
-    ) -> list[PulledMessage]:
-        """Get messages for a sync run.
-
-        Args:
-            sync_run_id: Sync run ID
-            status: Optional status filter ('new', 'skipped', 'failed')
-            limit: Max number to return
-
-        Returns:
-            List of PulledMessage objects
-        """
-        conditions = ["sync_run_id = ?"]
-        params: list = [sync_run_id]
-        if status:
-            conditions.append("status = ?")
-            params.append(status)
-
-        where = f"WHERE {' AND '.join(conditions)}"
-        params.append(limit)
-
-        cur = self.conn.execute(f"""
-            SELECT account, folder, uidvalidity, uid, content_hash, message_id,
-                   local_path, pulled_at, status, sync_run_id, subject, msg_date, error_message
-            FROM pulled_messages
-            {where}
-            ORDER BY pulled_at DESC
-            LIMIT ?
-        """, params)
-
-        return [
-            PulledMessage(
-                account=row["account"],
-                folder=row["folder"],
-                uidvalidity=row["uidvalidity"],
-                uid=row["uid"],
-                content_hash=row["content_hash"],
-                message_id=row["message_id"],
-                local_path=row["local_path"],
-                pulled_at=datetime.fromisoformat(row["pulled_at"]),
-                status=row["status"],
-                sync_run_id=row["sync_run_id"],
-                error_message=row["error_message"],
-            )
-            for row in cur
-        ]
-
-    # -------------------------------------------------------------------------
     # Threading methods
     # -------------------------------------------------------------------------
 
@@ -1498,115 +1109,6 @@ class PullsDB:
             to_addr=row["to_addr"] if "to_addr" in keys else None,
         )
 
-    # -------------------------------------------------------------------------
-    # Full-text search methods
-    # -------------------------------------------------------------------------
-
-    def search(
-        self,
-        query: str,
-        limit: int = 50,
-        offset: int = 0,
-        account: str | None = None,
-        folder: str | None = None,
-    ) -> list[PulledMessage]:
-        """Full-text search over email subject and body.
-
-        Args:
-            query: FTS5 search query (supports AND, OR, NOT, phrases, etc.)
-            limit: Max results to return
-            account: Optional account filter
-            folder: Optional folder filter
-
-        Returns:
-            List of PulledMessage objects matching the query
-        """
-        # Build the query - join FTS results with pulled_messages via message_id
-        conditions = ["messages_fts MATCH ?"]
-        params: list = [query]
-
-        if account:
-            conditions.append("p.account = ?")
-            params.append(account)
-        if folder:
-            conditions.append("p.folder = ?")
-            params.append(folder)
-
-        where = " AND ".join(conditions)
-        params.extend([limit, offset])
-
-        cur = self.conn.execute(f"""
-            SELECT p.account, p.folder, p.uidvalidity, p.uid, p.content_hash, p.message_id,
-                   p.local_path, p.pulled_at, p.status, p.sync_run_id,
-                   COALESCE(messages_fts.subject, p.subject) as subject,
-                   p.msg_date,
-                   p.error_message, p.in_reply_to, p.references_,
-                   COALESCE(messages_fts.from_addr, p.from_addr) as from_addr,
-                   COALESCE(messages_fts.to_addr, p.to_addr) as to_addr,
-                   bm25(messages_fts) as rank
-            FROM messages_fts
-            JOIN pulled_messages p ON messages_fts.message_id = p.message_id
-            WHERE {where}
-            ORDER BY p.msg_date DESC NULLS LAST
-            LIMIT ? OFFSET ?
-        """, params)
-
-        return [self._row_to_pulled_message(row) for row in cur]
-
-    def search_count(
-        self,
-        query: str,
-        account: str | None = None,
-        folder: str | None = None,
-    ) -> int:
-        """Get total count of search results (for pagination)."""
-        conditions = ["messages_fts MATCH ?"]
-        params: list = [query]
-
-        if account:
-            conditions.append("p.account = ?")
-            params.append(account)
-        if folder:
-            conditions.append("p.folder = ?")
-            params.append(folder)
-
-        where = " AND ".join(conditions)
-
-        cur = self.conn.execute(f"""
-            SELECT COUNT(*) as cnt
-            FROM messages_fts
-            JOIN pulled_messages p ON messages_fts.message_id = p.message_id
-            WHERE {where}
-        """, params)
-        row = cur.fetchone()
-        return row["cnt"] if row else 0
-
-    def rebuild_fts_index(self) -> int:
-        """Rebuild the FTS5 index from pulled_messages (subject/from/to only).
-
-        Note: body_text is not stored in pulled_messages, so this only rebuilds
-        from subject/from_addr/to_addr. Use `eml index-fts` to rebuild with
-        full body text by re-reading .eml files.
-
-        Returns:
-            Number of messages indexed
-        """
-        # Clear existing FTS data
-        self.conn.execute("DELETE FROM messages_fts")
-
-        # Re-insert all messages that have a message_id (required for join)
-        # body_text will be NULL since we don't store it in pulled_messages
-        cur = self.conn.execute("""
-            INSERT INTO messages_fts(message_id, subject, body_text, from_addr, to_addr)
-            SELECT message_id, subject, NULL, from_addr, to_addr
-            FROM pulled_messages
-            WHERE message_id IS NOT NULL
-              AND subject IS NOT NULL
-        """)
-        count = cur.rowcount
-        self.conn.commit()
-
-        return count
 
 def get_pulls_db(root: Path | None = None) -> PullsDB:
     """Get PullsDB instance for the current project.

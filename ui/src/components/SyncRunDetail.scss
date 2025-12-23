@@ -112,6 +112,21 @@
 
       .stat {
         text-align: center;
+        background: none;
+        border: none;
+        padding: 8px 16px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background 0.15s ease;
+
+        &:hover {
+          background: var(--color-surface);
+        }
+
+        &.active {
+          background: var(--color-surface);
+          outline: 2px solid var(--color-primary);
+        }
 
         .value {
           display: block;
@@ -148,8 +163,43 @@
   }
 
   .messages-section {
-    h2 {
+    .messages-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 12px;
+
+      h2 {
+        margin: 0;
+      }
+    }
+
+    .filter-buttons {
+      display: flex;
+      gap: 4px;
+
+      button {
+        padding: 4px 12px;
+        border: 1px solid var(--color-border);
+        border-radius: 4px;
+        background: var(--color-surface);
+        color: var(--color-text);
+        cursor: pointer;
+        font-size: 0.85rem;
+        transition: all 0.15s ease;
+
+        &:hover {
+          background: var(--color-border);
+        }
+
+        &.active {
+          background: var(--color-primary);
+          border-color: var(--color-primary);
+          color: white;
+        }
+      }
     }
 
     .empty {
@@ -220,7 +270,7 @@
         font-size: 0.75rem;
         font-weight: 500;
 
-        &.new {
+        &.new, &.fetched {
           background: var(--color-success-bg);
           color: var(--color-success);
         }
@@ -240,6 +290,145 @@
           color: var(--color-text-muted);
         }
       }
+    }
+
+    .pagination {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--color-border);
+
+      button {
+        padding: 6px 12px;
+        border: 1px solid var(--color-border);
+        border-radius: 4px;
+        background: var(--color-surface);
+        color: var(--color-text);
+        cursor: pointer;
+        font-size: 0.85rem;
+        transition: all 0.15s ease;
+
+        &:hover:not(:disabled) {
+          background: var(--color-border);
+        }
+
+        &:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+      }
+
+      .page-info {
+        padding: 0 12px;
+        font-size: 0.9rem;
+        color: var(--color-text-muted);
+      }
+    }
+  }
+}
+
+// Shortcuts modal styling (dark mode aware)
+.shortcuts-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+
+.shortcuts-modal {
+  background: var(--bg-secondary) !important;
+  color: var(--text-primary) !important;
+  border-radius: 8px;
+  padding: 24px;
+  max-width: 500px;
+  max-height: 80vh;
+  overflow: auto;
+  box-shadow: 0 4px 20px var(--shadow);
+  border: 1px solid var(--color-border);
+
+  .shortcuts-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+
+    h2 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .close-btn {
+      background: none;
+      border: none;
+      font-size: 1.5rem;
+      cursor: pointer;
+      padding: 4px;
+      line-height: 1;
+      color: var(--text-secondary);
+
+      &:hover {
+        color: var(--text-primary);
+      }
+    }
+  }
+
+  .shortcut-group {
+    margin-bottom: 16px;
+
+    h3 {
+      margin: 0 0 8px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    dl {
+      margin: 0;
+    }
+
+    .shortcut-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--color-border);
+
+      dt {
+        color: var(--text-primary);
+      }
+
+      dd {
+        margin: 0;
+        font-family: monospace;
+        color: var(--text-secondary);
+
+        kbd {
+          background: var(--bg-tertiary);
+          padding: 2px 8px;
+          border-radius: 4px;
+          border: 1px solid var(--color-border);
+          font-size: 0.85rem;
+          color: var(--text-primary);
+        }
+      }
+    }
+  }
+
+  // Override any link styling from the component
+  a {
+    color: var(--text-primary);
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: none;
     }
   }
 }

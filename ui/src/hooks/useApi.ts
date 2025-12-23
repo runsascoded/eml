@@ -166,20 +166,34 @@ export function useSyncRunsPaginated(limit = 20, offset = 0) {
   return { runs, total, loading, refresh }
 }
 
-export function useSyncRunDetail(runId: number | null, liveUpdate = true) {
+export function useSyncRunDetail(
+  runId: number | null,
+  filter: 'all' | 'fetched' | 'skipped' | 'failed' = 'all',
+  limit = 100,
+  offset = 0,
+  liveUpdate = true,
+) {
   const [run, setRun] = useState<SyncRun | null>(null)
   const [messages, setMessages] = useState<SyncRunMessage[]>([])
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
 
   const refresh = useCallback(async () => {
     if (!runId) return
     setLoading(true)
-    const res = await fetch(`/api/sync-runs/${runId}`)
+    const params = new URLSearchParams()
+    params.set('limit', String(limit))
+    params.set('offset', String(offset))
+    if (filter !== 'all') {
+      params.set('message_status', filter)
+    }
+    const res = await fetch(`/api/sync-runs/${runId}?${params}`)
     const data = await res.json()
     setRun(data.run || null)
     setMessages(data.messages || [])
+    setTotal(data.message_total ?? data.messages?.length ?? 0)
     setLoading(false)
-  }, [runId])
+  }, [runId, filter, limit, offset])
 
   useEffect(() => {
     refresh()
@@ -209,7 +223,7 @@ export function useSyncRunDetail(runId: number | null, liveUpdate = true) {
     return () => evtSource.close()
   }, [runId, liveUpdate, run?.status, refresh])
 
-  return { run, messages, loading, refresh }
+  return { run, messages, total, loading, refresh }
 }
 
 export function useFolderDetail(account: string | null, folder: string | null) {

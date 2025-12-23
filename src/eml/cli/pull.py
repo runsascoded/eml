@@ -24,6 +24,7 @@ from ..layouts.path_template import content_hash
 from ..parsing import extract_body_text
 from ..pulls import PullsDB, get_pulls_db
 from ..storage import MessageStorage, get_msgs_db_path
+from ..syncs import SyncsDB, get_syncs_db
 
 from .utils import (
     clear_sync_status,
@@ -143,9 +144,10 @@ def pull(
             if not dry_run:
                 storage.connect()
 
-        # Open pulls.db for tracking (Git-tracked, per-UID records)
+        # Open pulls.db for UID tracking (delegates to uids.db if available)
         # Also open in dry-run mode for UID caching (metadata only, safe)
         pulls_db: PullsDB | None = None
+        syncs_db: SyncsDB | None = None
         pulled_uids: set[int] = set()
         stored_uidvalidity: int | None = None
         sync_run_id: int | None = None
@@ -241,9 +243,11 @@ def pull(
         total_for_loop = len(uids)
         console = Console()
 
-        # Start sync run record
-        if pulls_db and not dry_run:
-            sync_run_id = pulls_db.start_sync_run(
+        # Start sync run record (in syncs.db, separate from UID tracking)
+        if has_cfg and not dry_run:
+            syncs_db = get_syncs_db(root)
+            syncs_db.connect()
+            sync_run_id = syncs_db.start_sync_run(
                 operation="pull",
                 account=account,
                 folder=src_folder,
@@ -398,6 +402,18 @@ def pull(
                             references=info.references or None,
                         )
 
+                    # Record per-message result in syncs.db for filtering
+                    if syncs_db and sync_run_id:
+                        result = "skipped" if existing_path else "fetched"
+                        syncs_db.record_message(
+                            run_id=sync_run_id,
+                            uid=uid_int,
+                            result=result,
+                            path=local_path,
+                            content_hash=raw_hash,
+                            message_id=info.message_id or None,
+                        )
+
                     # Clear from failures if previously failed
                     if uid_int in failures:
                         del failures[uid_int]
@@ -425,6 +441,15 @@ def pull(
                                 sync_run_id=sync_run_id,
                                 error_message=str(e),
                             )
+                        # Record per-message failure in syncs.db
+                        if syncs_db and sync_run_id:
+                            syncs_db.record_message(
+                                run_id=sync_run_id,
+                                uid=uid_int,
+                                result="failed",
+                                error=str(e),
+                                message_id=info.message_id or None,
+                            )
                     if verbose:
                         print_result("fail", subj, str(e))
 
@@ -440,8 +465,8 @@ def pull(
                         root=root,
                     )
                     # Also update sync_runs table for UI consistency
-                    if pulls_db and sync_run_id:
-                        pulls_db.update_sync_run(
+                    if syncs_db and sync_run_id:
+                        syncs_db.update_sync_run(
                             sync_run_id,
                             fetched=fetched,
                             skipped=skipped,
@@ -459,7 +484,7 @@ def pull(
             clear_sync_status(root)
 
         # End sync run record
-        if pulls_db and sync_run_id:
+        if syncs_db and sync_run_id:
             if aborted:
                 run_status = "aborted"
                 error_msg = f"{consecutive_errors} consecutive errors (rate limited)"
@@ -469,13 +494,13 @@ def pull(
             else:
                 run_status = "completed"
                 error_msg = None
-            pulls_db.update_sync_run(
+            syncs_db.update_sync_run(
                 sync_run_id,
                 fetched=fetched,
                 skipped=skipped,
                 failed=failed,
             )
-            pulls_db.end_sync_run(sync_run_id, run_status, error_msg)
+            syncs_db.end_sync_run(sync_run_id, run_status, error_msg)
 
         # Save failures to disk
         if has_cfg and not dry_run:
@@ -518,6 +543,8 @@ def pull(
         # Always disconnect pulls_db (opened in dry-run mode too for UID caching)
         if pulls_db:
             pulls_db.disconnect()
+        if syncs_db:
+            syncs_db.disconnect()
         if not dry_run:
             if file_index:
                 file_index.conn.commit()

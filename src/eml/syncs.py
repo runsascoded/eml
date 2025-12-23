@@ -1,0 +1,465 @@
+"""Sync operation tracking.
+
+This module tracks sync operations (pulls/pushes) and per-message results.
+Data is ephemeral (not Git-tracked) but valuable for debugging and UI display.
+
+Database: syncs.db
+- sync_runs: Aggregate stats for each pull/push command
+- sync_run_messages: Per-UID result for each sync run (fetched, skipped, failed)
+"""
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+SYNCS_DB = "syncs.db"
+
+
+@dataclass
+class SyncRun:
+    """Record of a sync operation (pull or push command)."""
+    id: int
+    operation: str  # 'pull' or 'push'
+    account: str
+    folder: str
+    started_at: datetime
+    ended_at: datetime | None
+    status: str  # 'running', 'completed', 'aborted', 'failed'
+    total: int  # total messages to process
+    fetched: int  # new messages fetched
+    skipped: int  # duplicates skipped
+    failed: int  # failures
+    error_message: str | None  # if aborted/failed, why
+
+
+@dataclass
+class SyncRunMessage:
+    """Record of a single message in a sync run."""
+    run_id: int
+    uid: int
+    result: str  # 'fetched', 'skipped', 'failed'
+    path: str | None  # file path for fetched messages
+    error: str | None  # error message for failed messages
+    content_hash: str | None  # for dedup tracking
+    message_id: str | None  # email Message-ID header
+
+
+class SyncsDB:
+    """SQLite database for tracking sync operations.
+
+    This is separate from the file index (index.db) and UID tracking (uids.db)
+    because sync history is ephemeral operational data, not critical for
+    incremental sync correctness.
+    """
+
+    def __init__(self, eml_dir: Path):
+        """Initialize SyncsDB.
+
+        Args:
+            eml_dir: Path to .eml directory (e.g., /path/to/project/.eml)
+        """
+        self._eml_dir = eml_dir
+        self._db_path = eml_dir / SYNCS_DB
+        self._conn: sqlite3.Connection | None = None
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    def connect(self) -> None:
+        """Open database connection and create schema if needed."""
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self._db_path, timeout=30.0)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._create_schema()
+
+    def disconnect(self) -> None:
+        """Close database connection."""
+        if self._conn:
+            self._conn.close()
+            self._conn = None
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        if not self._conn:
+            raise RuntimeError("Not connected to syncs.db")
+        return self._conn
+
+    def __enter__(self):
+        self.connect()
+        return self
+
+    def __exit__(self, *args):
+        self.disconnect()
+
+    def _create_schema(self) -> None:
+        """Create database schema."""
+        self.conn.executescript("""
+            -- Sync runs: first-class record of each pull/push operation
+            CREATE TABLE IF NOT EXISTS sync_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                operation TEXT NOT NULL,  -- 'pull' or 'push'
+                account TEXT NOT NULL,
+                folder TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                status TEXT NOT NULL DEFAULT 'running',  -- 'running', 'completed', 'aborted', 'failed'
+                total INTEGER DEFAULT 0,
+                fetched INTEGER DEFAULT 0,
+                skipped INTEGER DEFAULT 0,
+                failed INTEGER DEFAULT 0,
+                error_message TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sync_runs_started
+                ON sync_runs(started_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_sync_runs_account_folder
+                ON sync_runs(account, folder);
+
+            -- Per-message results for each sync run
+            CREATE TABLE IF NOT EXISTS sync_run_messages (
+                run_id INTEGER NOT NULL REFERENCES sync_runs(id),
+                uid INTEGER NOT NULL,
+                result TEXT NOT NULL,  -- 'fetched', 'skipped', 'failed'
+                path TEXT,  -- file path for fetched messages
+                error TEXT,  -- error message for failed
+                content_hash TEXT,  -- for dedup tracking
+                message_id TEXT,  -- email Message-ID header
+                PRIMARY KEY (run_id, uid)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sync_run_messages_result
+                ON sync_run_messages(run_id, result);
+        """)
+        self.conn.commit()
+
+    # -------------------------------------------------------------------------
+    # Sync runs - first-class tracking of pull/push operations
+    # -------------------------------------------------------------------------
+
+    def start_sync_run(
+        self,
+        operation: str,
+        account: str,
+        folder: str,
+        total: int = 0,
+    ) -> int:
+        """Start a new sync run and return its ID.
+
+        Args:
+            operation: 'pull' or 'push'
+            account: Account name
+            folder: Folder name
+            total: Total messages to process
+
+        Returns:
+            Sync run ID
+        """
+        now = datetime.now().isoformat()
+        cur = self.conn.execute("""
+            INSERT INTO sync_runs (operation, account, folder, started_at, status, total)
+            VALUES (?, ?, ?, ?, 'running', ?)
+        """, (operation, account, folder, now, total))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_sync_run(
+        self,
+        sync_run_id: int,
+        total: int | None = None,
+        fetched: int | None = None,
+        skipped: int | None = None,
+        failed: int | None = None,
+    ) -> None:
+        """Update sync run progress.
+
+        Args:
+            sync_run_id: Sync run ID
+            total: Total messages (if updated)
+            fetched: New messages fetched
+            skipped: Duplicates skipped
+            failed: Failures
+        """
+        updates = []
+        params = []
+        if total is not None:
+            updates.append("total = ?")
+            params.append(total)
+        if fetched is not None:
+            updates.append("fetched = ?")
+            params.append(fetched)
+        if skipped is not None:
+            updates.append("skipped = ?")
+            params.append(skipped)
+        if failed is not None:
+            updates.append("failed = ?")
+            params.append(failed)
+
+        if updates:
+            params.append(sync_run_id)
+            self.conn.execute(f"""
+                UPDATE sync_runs SET {', '.join(updates)} WHERE id = ?
+            """, params)
+            self.conn.commit()
+
+    def end_sync_run(
+        self,
+        sync_run_id: int,
+        status: str,
+        error_message: str | None = None,
+    ) -> None:
+        """End a sync run.
+
+        Args:
+            sync_run_id: Sync run ID
+            status: Final status ('completed', 'aborted', 'failed')
+            error_message: Error message if aborted/failed
+        """
+        now = datetime.now().isoformat()
+        self.conn.execute("""
+            UPDATE sync_runs
+            SET ended_at = ?, status = ?, error_message = ?
+            WHERE id = ?
+        """, (now, status, error_message, sync_run_id))
+        self.conn.commit()
+
+    def get_sync_run(self, sync_run_id: int) -> SyncRun | None:
+        """Get a sync run by ID."""
+        cur = self.conn.execute("""
+            SELECT id, operation, account, folder, started_at, ended_at,
+                   status, total, fetched, skipped, failed, error_message
+            FROM sync_runs WHERE id = ?
+        """, (sync_run_id,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        return self._row_to_sync_run(row)
+
+    def get_recent_sync_runs(
+        self,
+        limit: int = 20,
+        offset: int = 0,
+        account: str | None = None,
+        folder: str | None = None,
+        operation: str | None = None,
+    ) -> list[SyncRun]:
+        """Get recent sync runs.
+
+        Args:
+            limit: Max number to return
+            offset: Number to skip (for pagination)
+            account: Optional account filter
+            folder: Optional folder filter
+            operation: Optional operation filter ('pull' or 'push')
+
+        Returns:
+            List of SyncRun objects, most recent first
+        """
+        conditions = []
+        params: list = []
+        if account:
+            conditions.append("account = ?")
+            params.append(account)
+        if folder:
+            conditions.append("folder = ?")
+            params.append(folder)
+        if operation:
+            conditions.append("operation = ?")
+            params.append(operation)
+
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        params.extend([limit, offset])
+
+        cur = self.conn.execute(f"""
+            SELECT id, operation, account, folder, started_at, ended_at,
+                   status, total, fetched, skipped, failed, error_message
+            FROM sync_runs
+            {where}
+            ORDER BY started_at DESC
+            LIMIT ? OFFSET ?
+        """, params)
+
+        return [self._row_to_sync_run(row) for row in cur]
+
+    def count_sync_runs(
+        self,
+        account: str | None = None,
+        folder: str | None = None,
+        operation: str | None = None,
+    ) -> int:
+        """Count total sync runs matching filters."""
+        conditions = []
+        params: list = []
+        if account:
+            conditions.append("account = ?")
+            params.append(account)
+        if folder:
+            conditions.append("folder = ?")
+            params.append(folder)
+        if operation:
+            conditions.append("operation = ?")
+            params.append(operation)
+
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
+        cur = self.conn.execute(f"SELECT COUNT(*) FROM sync_runs {where}", params)
+        return cur.fetchone()[0]
+
+    def cleanup_stale_runs(self, max_age_minutes: int = 60) -> int:
+        """Mark stale running sync runs as aborted.
+
+        Args:
+            max_age_minutes: Consider runs stale if started more than this many minutes ago
+
+        Returns:
+            Number of runs marked as aborted
+        """
+        cutoff = (datetime.now() - timedelta(minutes=max_age_minutes)).isoformat()
+        cur = self.conn.execute("""
+            UPDATE sync_runs
+            SET status = 'aborted', ended_at = datetime('now'), error_message = 'Marked as stale (no completion)'
+            WHERE status = 'running' AND started_at < ?
+        """, (cutoff,))
+        self.conn.commit()
+        return cur.rowcount
+
+    def _row_to_sync_run(self, row: sqlite3.Row) -> SyncRun:
+        """Convert a database row to a SyncRun object."""
+        return SyncRun(
+            id=row["id"],
+            operation=row["operation"],
+            account=row["account"],
+            folder=row["folder"],
+            started_at=datetime.fromisoformat(row["started_at"]),
+            ended_at=datetime.fromisoformat(row["ended_at"]) if row["ended_at"] else None,
+            status=row["status"],
+            total=row["total"] or 0,
+            fetched=row["fetched"] or 0,
+            skipped=row["skipped"] or 0,
+            failed=row["failed"] or 0,
+            error_message=row["error_message"],
+        )
+
+    # -------------------------------------------------------------------------
+    # Sync run messages - per-UID tracking
+    # -------------------------------------------------------------------------
+
+    def record_message(
+        self,
+        run_id: int,
+        uid: int,
+        result: str,
+        path: str | None = None,
+        error: str | None = None,
+        content_hash: str | None = None,
+        message_id: str | None = None,
+    ) -> None:
+        """Record a single message result in a sync run.
+
+        Args:
+            run_id: Sync run ID
+            uid: Message UID
+            result: 'fetched', 'skipped', or 'failed'
+            path: File path for fetched messages
+            error: Error message for failed messages
+            content_hash: SHA256 hash of content
+            message_id: Email Message-ID header
+        """
+        self.conn.execute("""
+            INSERT OR REPLACE INTO sync_run_messages
+                (run_id, uid, result, path, error, content_hash, message_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (run_id, uid, result, path, error, content_hash, message_id))
+        self.conn.commit()
+
+    def get_run_messages(
+        self,
+        run_id: int,
+        result: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[SyncRunMessage]:
+        """Get messages for a sync run.
+
+        Args:
+            run_id: Sync run ID
+            result: Optional result filter ('fetched', 'skipped', 'failed')
+            limit: Max number to return
+            offset: Number to skip (for pagination)
+
+        Returns:
+            List of SyncRunMessage objects
+        """
+        conditions = ["run_id = ?"]
+        params: list = [run_id]
+        if result:
+            conditions.append("result = ?")
+            params.append(result)
+
+        where = f"WHERE {' AND '.join(conditions)}"
+        params.extend([limit, offset])
+
+        cur = self.conn.execute(f"""
+            SELECT run_id, uid, result, path, error, content_hash, message_id
+            FROM sync_run_messages
+            {where}
+            ORDER BY uid
+            LIMIT ? OFFSET ?
+        """, params)
+
+        return [
+            SyncRunMessage(
+                run_id=row["run_id"],
+                uid=row["uid"],
+                result=row["result"],
+                path=row["path"],
+                error=row["error"],
+                content_hash=row["content_hash"],
+                message_id=row["message_id"],
+            )
+            for row in cur
+        ]
+
+    def count_run_messages(
+        self,
+        run_id: int,
+        result: str | None = None,
+    ) -> int:
+        """Count messages in a sync run.
+
+        Args:
+            run_id: Sync run ID
+            result: Optional result filter
+
+        Returns:
+            Count of matching messages
+        """
+        conditions = ["run_id = ?"]
+        params: list = [run_id]
+        if result:
+            conditions.append("result = ?")
+            params.append(result)
+
+        where = f"WHERE {' AND '.join(conditions)}"
+
+        cur = self.conn.execute(f"""
+            SELECT COUNT(*) FROM sync_run_messages {where}
+        """, params)
+        return cur.fetchone()[0]
+
+
+def get_syncs_db(root: Path | None = None) -> SyncsDB:
+    """Get SyncsDB instance for the current project.
+
+    Args:
+        root: Project root (auto-detected if None)
+
+    Returns:
+        SyncsDB instance (not yet connected - use as context manager)
+    """
+    from .config import get_eml_root
+    root = root or get_eml_root()
+    return SyncsDB(root / ".eml")

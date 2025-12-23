@@ -70,13 +70,11 @@ export interface SyncRun {
 
 export interface SyncRunMessage {
   uid: number
-  folder: string
+  result: string  // 'fetched', 'skipped', 'failed'
   message_id: string | null
-  local_path: string | null
-  pulled_at: string
-  status: string | null
+  path: string | null
   content_hash: string | null
-  error_message: string | null
+  error: string | null
 }
 
 export interface FolderDetail {

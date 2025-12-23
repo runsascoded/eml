@@ -25,6 +25,7 @@ import uvicorn
 from .config import get_eml_root
 from .index import FileIndex
 from .pulls import get_pulls_db
+from .syncs import get_syncs_db
 
 
 app = FastAPI(title="EML Status")
@@ -419,7 +420,7 @@ def api_sync_runs(
 ):
     """Get recent sync runs (pull/push operations) with pagination."""
     root = get_root()
-    with get_pulls_db(root) as db:
+    with get_syncs_db(root) as db:
         runs = db.get_recent_sync_runs(
             limit=limit,
             offset=offset,
@@ -453,15 +454,16 @@ def api_sync_runs(
 
 
 @app.get("/api/sync-runs/{run_id}")
-def api_sync_run_detail(run_id: int, message_status: str | None = None, limit: int = 100):
+def api_sync_run_detail(run_id: int, message_status: str | None = None, limit: int = 100, offset: int = 0):
     """Get details of a specific sync run, including messages processed."""
     root = get_root()
-    with get_pulls_db(root) as db:
+    with get_syncs_db(root) as db:
         run = db.get_sync_run(run_id)
         if not run:
             return JSONResponse({"error": f"Sync run {run_id} not found"}, status_code=404)
 
-        messages = db.get_sync_run_messages(run_id, status=message_status, limit=limit)
+        messages = db.get_run_messages(run_id, result=message_status, limit=limit, offset=offset)
+        message_total = db.count_run_messages(run_id, result=message_status)
 
         return {
             "run": {
@@ -481,16 +483,15 @@ def api_sync_run_detail(run_id: int, message_status: str | None = None, limit: i
             "messages": [
                 {
                     "uid": m.uid,
-                    "folder": m.folder,
+                    "result": m.result,
                     "message_id": m.message_id,
-                    "local_path": m.local_path,
-                    "pulled_at": m.pulled_at.isoformat(),
-                    "status": m.status,
+                    "path": m.path,
                     "content_hash": m.content_hash[:16] + "..." if m.content_hash else None,
-                    "error_message": m.error_message,
+                    "error": m.error,
                 }
                 for m in messages
             ],
+            "message_total": message_total,
         }
 
 
@@ -517,12 +518,13 @@ def api_folder_detail(account: str, folder: str, recent_limit: int = 50, runs_li
             limit=recent_limit, account=account, folder=folder, with_path_only=False
         )
 
-        # Get sync runs for this folder
-        runs = db.get_recent_sync_runs(
+    # Get sync runs for this folder from syncs.db
+    with get_syncs_db(root) as syncs_db:
+        runs = syncs_db.get_recent_sync_runs(
             limit=runs_limit, account=account, folder=folder
         )
 
-        return {
+    return {
             "account": account,
             "folder": folder,
             "uidvalidity": uidvalidity,
