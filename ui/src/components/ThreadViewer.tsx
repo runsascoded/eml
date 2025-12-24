@@ -67,7 +67,18 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
     const checkInterval = setInterval(updateHeight, 500)
     setTimeout(() => clearInterval(checkInterval), 5000)
 
-    return () => clearInterval(checkInterval)
+    // Listen for resize messages from iframe (quote toggle)
+    const handleMessage = (e: MessageEvent) => {
+      if (e.data?.type === 'resize') {
+        updateHeight()
+      }
+    }
+    window.addEventListener('message', handleMessage)
+
+    return () => {
+      clearInterval(checkInterval)
+      window.removeEventListener('message', handleMessage)
+    }
   }, [html, isDark])
 
   // Theme-adaptive styles for email content
@@ -110,6 +121,11 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
         }
         .quote-toggle:hover { background: ${isDark ? '#444' : '#f5f5f5'}; }
         .quote-content.collapsed { display: none; }
+        .quote-content {
+          padding-left: 12px;
+          border-left: 3px solid ${borderColor};
+          color: ${mutedColor};
+        }
         blockquote, .gmail_quote {
           margin: 8px 0;
           padding-left: 12px;
@@ -174,24 +190,96 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
           });
         }
 
-        // Also detect "On ... wrote:" patterns followed by content
+        // Also detect "On ... wrote:" patterns and yahoo_quoted elements
         function wrapWrotePatterns() {
-          const walker = document.createTreeWalker(
-            document.body,
-            NodeFilter.SHOW_TEXT,
-            null
-          );
-          const wroteNodes = [];
-          while (walker.nextNode()) {
-            const text = walker.currentNode.textContent || '';
-            if (/^On\\s+.{10,80}\\s+wrote:\\s*$/m.test(text)) {
-              wroteNodes.push(walker.currentNode);
+          // Find elements with yahoo_quoted in id (Yahoo Mail quotes)
+          const yahooQuotes = document.querySelectorAll('[id*="yahoo_quoted"]');
+          yahooQuotes.forEach((quote) => {
+            if (quote.parentElement?.classList?.contains('quote-wrapper')) return;
+            if (quote.closest('.quote-wrapper')) return;
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'quote-wrapper';
+
+            const toggle = document.createElement('button');
+            toggle.className = 'quote-toggle';
+            toggle.textContent = '••• Show quoted text';
+            toggle.onclick = function(e) {
+              e.preventDefault();
+              const content = wrapper.querySelector('.quote-content');
+              if (content.classList.contains('collapsed')) {
+                content.classList.remove('collapsed');
+                toggle.textContent = '••• Hide quoted text';
+              } else {
+                content.classList.add('collapsed');
+                toggle.textContent = '••• Show quoted text';
+              }
+              window.parent.postMessage({ type: 'resize' }, '*');
+            };
+
+            const content = document.createElement('div');
+            content.className = 'quote-content collapsed';
+
+            quote.parentNode.insertBefore(wrapper, quote);
+            wrapper.appendChild(toggle);
+            content.appendChild(quote);
+            wrapper.appendChild(content);
+          });
+
+          // Also find "On ... wrote:" text patterns not in yahoo_quoted
+          if (yahooQuotes.length === 0) {
+            const allDivs = document.querySelectorAll('div');
+            for (const div of allDivs) {
+              if (div.closest('.quote-wrapper')) continue;
+              const text = div.textContent || '';
+              if (/On\\s+.{10,100}\\s+wrote:\\s*$/.test(text.trim()) && div.children.length === 0) {
+                // Found attribution line - wrap it and all following siblings
+                const parent = div.parentElement;
+                if (!parent) continue;
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'quote-wrapper';
+
+                const toggle = document.createElement('button');
+                toggle.className = 'quote-toggle';
+                toggle.textContent = '••• Show quoted text';
+                toggle.onclick = function(e) {
+                  e.preventDefault();
+                  const content = wrapper.querySelector('.quote-content');
+                  if (content.classList.contains('collapsed')) {
+                    content.classList.remove('collapsed');
+                    toggle.textContent = '••• Hide quoted text';
+                  } else {
+                    content.classList.add('collapsed');
+                    toggle.textContent = '••• Show quoted text';
+                  }
+                  window.parent.postMessage({ type: 'resize' }, '*');
+                };
+
+                const content = document.createElement('div');
+                content.className = 'quote-content collapsed';
+
+                // Move this div and all following siblings into content
+                const siblings = [];
+                let sibling = div;
+                while (sibling) {
+                  siblings.push(sibling);
+                  sibling = sibling.nextElementSibling;
+                }
+
+                parent.insertBefore(wrapper, div);
+                wrapper.appendChild(toggle);
+                siblings.forEach(s => content.appendChild(s));
+                wrapper.appendChild(content);
+                break;
+              }
             }
           }
-          // Process found nodes (limited implementation)
         }
 
-        setTimeout(wrapQuotes, 100);
+        // DOM is already parsed since script is after body content
+        wrapQuotes();
+        wrapWrotePatterns();
       })();
     </script>
     </html>
