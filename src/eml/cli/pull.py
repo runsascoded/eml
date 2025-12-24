@@ -42,11 +42,12 @@ from .utils import (
 
 @click.command(no_args_is_help=True)
 @require_init
+@option('-A', '--all-folders', is_flag=True, help="Sync all folders (instead of just INBOX)")
 @option('-b', '--batch', 'checkpoint_interval', default=100, help="Save progress every N messages")
 @option('-e', '--max-errors', default=5, help="Consecutive errors before reconnect/abort (default 5)")
-@option('-f', '--folder', type=str, help="Source folder")
+@option('-f', '--folder', type=str, help="Source folder (default: INBOX, or All Mail for Gmail)")
 @option('-F', '--full', is_flag=True, help="Ignore sync-state, fetch all messages")
-@option('-l', '--limit', type=int, help="Max emails to fetch")
+@option('-l', '--limit', type=int, help="Max emails to fetch (per folder with -A)")
 @option('-n', '--dry-run', is_flag=True, help="Show what would be fetched")
 @option('-p', '--password', help="IMAP password (overrides account)")
 @option('-R', '--reconnect-min', default=100, help="Min msgs after reconnect before allowing another (0=disable)")
@@ -57,6 +58,7 @@ from .utils import (
 @option('-v', '--verbose', is_flag=True, help="Show each message")
 @argument('account')
 def pull(
+    all_folders: bool,
     cache_ttl: int,
     checkpoint_interval: int,
     max_errors: int,
@@ -108,12 +110,16 @@ def pull(
             err(f"Wait for it to finish or kill it with: kill {pid}")
             sys.exit(1)
 
+    # Validate options
+    if all_folders and folder:
+        err("Cannot use --all-folders with --folder")
+        sys.exit(1)
+
     # Create IMAP client
     if has_cfg and isinstance(acct, AccountConfig) and acct.host:
         client = IMAPClient(acct.host, acct.port)
     else:
         client = get_imap_client(src_type)
-    src_folder = folder or (client.all_mail_folder if hasattr(client, 'all_mail_folder') else "INBOX")
 
     echo(f"Source: {src_type} ({src_user})")
     if has_cfg:
@@ -124,6 +130,32 @@ def pull(
 
     try:
         client.connect(src_user, src_password)
+
+        # Handle --all-folders mode
+        if all_folders:
+            # Get all selectable folders and show them
+            folders = []
+            for flags, _, name, count in client.list_folders():
+                if "\\Noselect" not in flags:
+                    count_str = f" ({count:,})" if count is not None else ""
+                    folders.append((name, count_str))
+
+            echo(f"Found {len(folders)} folders:")
+            for name, count_str in folders:
+                echo(f"  {name}{count_str}")
+            echo()
+            echo("To sync all folders, run:")
+            for name, _ in folders:
+                echo(f"  eml pull {account} -f '{name}'")
+            echo()
+            echo(style("Note: Full --all-folders sync not yet implemented.", fg="yellow"))
+            echo("For now, run each folder command above, or use a shell loop:")
+            echo(f"  for f in {' '.join(repr(n) for n, _ in folders[:3])}...; do eml pull {account} -f \"$f\"; done")
+            client.disconnect()
+            return
+
+        # Single folder mode
+        src_folder = folder or (client.all_mail_folder if hasattr(client, 'all_mail_folder') else "INBOX")
 
         # Normalize folder name to server's canonical form (handles case sensitivity)
         canonical_folder = client.normalize_folder_name(src_folder)

@@ -89,10 +89,12 @@ class IMAPClient:
         self.host = host
         self.port = port
         self._conn: imaplib.IMAP4_SSL | None = None
+        self._folder_names_cache: list[str] | None = None  # Cache for folder names
 
     def connect(self, user: str, password: str) -> None:
         self._conn = imaplib.IMAP4_SSL(self.host, self.port)
         self._conn.login(user, password)
+        self._folder_names_cache = None  # Clear cache on new connection
 
     def disconnect(self) -> None:
         if self._conn:
@@ -128,8 +130,11 @@ class IMAPClient:
                 return int(match.group(1))
         return None
 
-    def get_folder_names(self) -> list[str]:
-        """Get list of folder names (without counts, faster than list_folders)."""
+    def get_folder_names(self, use_cache: bool = True) -> list[str]:
+        """Get list of folder names (cached after first fetch)."""
+        if use_cache and self._folder_names_cache is not None:
+            return self._folder_names_cache
+
         typ, data = self.conn.list()
         if typ != "OK":
             return []
@@ -142,6 +147,8 @@ class IMAPClient:
             match = re.match(r'\(([^)]*)\)\s+"([^"]+)"\s+"?([^"]+)"?', decoded)
             if match:
                 names.append(match.group(3))
+
+        self._folder_names_cache = names
         return names
 
     def normalize_folder_name(self, folder: str) -> str:
