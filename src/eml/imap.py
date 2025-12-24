@@ -128,6 +128,34 @@ class IMAPClient:
                 return int(match.group(1))
         return None
 
+    def get_folder_names(self) -> list[str]:
+        """Get list of folder names (without counts, faster than list_folders)."""
+        typ, data = self.conn.list()
+        if typ != "OK":
+            return []
+
+        names = []
+        for item in data:
+            if item is None:
+                continue
+            decoded = item.decode() if isinstance(item, bytes) else item
+            match = re.match(r'\(([^)]*)\)\s+"([^"]+)"\s+"?([^"]+)"?', decoded)
+            if match:
+                names.append(match.group(3))
+        return names
+
+    def normalize_folder_name(self, folder: str) -> str:
+        """Get the canonical folder name from server (case-insensitive match).
+
+        Returns the server's version of the folder name if found,
+        otherwise returns the original.
+        """
+        folder_lower = folder.lower()
+        for name in self.get_folder_names():
+            if name.lower() == folder_lower:
+                return name
+        return folder
+
     def list_folders(self) -> list[tuple[str, str, str, int | None]]:
         """List all folders. Returns [(flags, delimiter, name, count), ...]."""
         import sys

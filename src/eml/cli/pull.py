@@ -116,7 +116,6 @@ def pull(
     src_folder = folder or (client.all_mail_folder if hasattr(client, 'all_mail_folder') else "INBOX")
 
     echo(f"Source: {src_type} ({src_user})")
-    echo(f"Folder: {src_folder}")
     if has_cfg:
         echo(f"Layout: {load_config(root).layout}")
     if dry_run:
@@ -125,6 +124,15 @@ def pull(
 
     try:
         client.connect(src_user, src_password)
+
+        # Normalize folder name to server's canonical form (handles case sensitivity)
+        canonical_folder = client.normalize_folder_name(src_folder)
+        if canonical_folder != src_folder:
+            echo(f"Folder: {src_folder} → {canonical_folder}")
+            src_folder = canonical_folder
+        else:
+            echo(f"Folder: {src_folder}")
+
         count, uidvalidity = client.select_folder(src_folder, readonly=True)
         echo(f"Folder has {count:,} messages (UIDVALIDITY: {uidvalidity})")
 
