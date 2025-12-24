@@ -102,6 +102,11 @@ class IMAPClient:
                 pass
             self._conn = None
 
+    def reconnect(self, user: str, password: str) -> None:
+        """Disconnect and reconnect. Useful when connection becomes stale."""
+        self.disconnect()
+        self.connect(user, password)
+
     def _quote_folder(self, folder: str) -> str:
         """Quote folder name if it contains spaces or special chars."""
         if ' ' in folder or any(c in folder for c in '(){}[]"\\'):

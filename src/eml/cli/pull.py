@@ -43,12 +43,13 @@ from .utils import (
 @click.command(no_args_is_help=True)
 @require_init
 @option('-b', '--batch', 'checkpoint_interval', default=100, help="Save progress every N messages")
-@option('-e', '--max-errors', default=10, help="Abort after N consecutive errors (rate limit detection)")
+@option('-e', '--max-errors', default=5, help="Consecutive errors before reconnect/abort (default 5)")
 @option('-f', '--folder', type=str, help="Source folder")
 @option('-F', '--full', is_flag=True, help="Ignore sync-state, fetch all messages")
 @option('-l', '--limit', type=int, help="Max emails to fetch")
 @option('-n', '--dry-run', is_flag=True, help="Show what would be fetched")
 @option('-p', '--password', help="IMAP password (overrides account)")
+@option('-R', '--reconnect-min', default=100, help="Min msgs after reconnect before allowing another (0=disable)")
 @option('-r', '--retry', is_flag=True, help="Retry previously failed UIDs only")
 @tag_option
 @option('-T', '--cache-ttl', type=int, default=60, help="UID cache TTL in minutes (default 60, 0 = always refresh)")
@@ -64,6 +65,7 @@ def pull(
     limit: int | None,
     dry_run: bool,
     password: str | None,
+    reconnect_min: int,
     retry: bool,
     tag: str | None,
     user: str | None,
@@ -238,6 +240,8 @@ def pull(
         skipped = 0
         failed = 0
         consecutive_errors = 0
+        msgs_since_reconnect = 0  # Track successful msgs after reconnect
+        reconnect_count = 0  # How many times we've reconnected
         aborted = False
         total_for_loop = len(uids)
         console = Console()
@@ -310,9 +314,24 @@ def pull(
                     progress.advance(task)
                     # Check for rate limit (consecutive errors)
                     if consecutive_errors >= max_errors:
-                        console.print(f"\n[bold red]Aborting: {consecutive_errors} consecutive errors (likely rate limited)[/]")
-                        aborted = True
-                        break
+                        # Try reconnecting if enabled and we've fetched enough since last reconnect
+                        if reconnect_min > 0 and (reconnect_count == 0 or msgs_since_reconnect >= reconnect_min):
+                            console.print(f"\n[bold yellow]Connection issue: {consecutive_errors} consecutive errors. Reconnecting...[/]")
+                            try:
+                                client.reconnect(src_user, src_password)
+                                client.select_folder(src_folder, readonly=True)
+                                consecutive_errors = 0
+                                msgs_since_reconnect = 0
+                                reconnect_count += 1
+                                console.print(f"[green]Reconnected successfully (attempt #{reconnect_count})[/]")
+                            except Exception as reconn_err:
+                                console.print(f"[bold red]Reconnect failed: {reconn_err}[/]")
+                                aborted = True
+                                break
+                        else:
+                            console.print(f"\n[bold red]Aborting: {consecutive_errors} consecutive errors (connection stale)[/]")
+                            aborted = True
+                            break
                     continue
 
                 subj = (info.subject or "(no subject)")[:60]
@@ -402,6 +421,7 @@ def pull(
                         del failures[uid_int]
 
                     consecutive_errors = 0  # Reset on success
+                    msgs_since_reconnect += 1  # Track msgs since last reconnect
 
                 except Exception as e:
                     failed += 1
@@ -442,9 +462,24 @@ def pull(
 
                 # Check for rate limit (consecutive errors)
                 if consecutive_errors >= max_errors:
-                    console.print(f"\n[bold red]Aborting: {consecutive_errors} consecutive errors (likely rate limited)[/]")
-                    aborted = True
-                    break
+                    # Try reconnecting if enabled and we've fetched enough since last reconnect
+                    if reconnect_min > 0 and (reconnect_count == 0 or msgs_since_reconnect >= reconnect_min):
+                        console.print(f"\n[bold yellow]Connection issue: {consecutive_errors} consecutive errors. Reconnecting...[/]")
+                        try:
+                            client.reconnect(src_user, src_password)
+                            client.select_folder(src_folder, readonly=True)
+                            consecutive_errors = 0
+                            msgs_since_reconnect = 0
+                            reconnect_count += 1
+                            console.print(f"[green]Reconnected successfully (attempt #{reconnect_count})[/]")
+                        except Exception as reconn_err:
+                            console.print(f"[bold red]Reconnect failed: {reconn_err}[/]")
+                            aborted = True
+                            break
+                    else:
+                        console.print(f"\n[bold red]Aborting: {consecutive_errors} consecutive errors (connection stale)[/]")
+                        aborted = True
+                        break
 
         # Clear sync status file (we're done)
         if has_cfg and not dry_run:
@@ -454,7 +489,8 @@ def pull(
         if syncs_db and sync_run_id:
             if aborted:
                 run_status = "aborted"
-                error_msg = f"{consecutive_errors} consecutive errors (rate limited)"
+                reconn_note = f", {reconnect_count} reconnects" if reconnect_count > 0 else ""
+                error_msg = f"{consecutive_errors} consecutive errors (connection stale{reconn_note})"
             elif failed > 0:
                 run_status = "completed"  # Still completed, just with some failures
                 error_msg = None
@@ -497,6 +533,8 @@ def pull(
             if uids_db:
                 pulled_count = uids_db.get_pulled_count(account, src_folder, uidvalidity)
                 echo(f"Pulled UIDs tracked: {pulled_count:,}")
+        if reconnect_count > 0:
+            echo(f"Reconnects: {reconnect_count}")
         if failed:
             echo(style(f"Failed: {failed}", fg="red"))
             if has_cfg and not dry_run:
@@ -504,7 +542,7 @@ def pull(
                 echo(f"  Failures logged: {failures_path}")
                 echo("  Retry with: eml pull " + account + " -f '" + src_folder + "' --retry")
         if aborted:
-            echo(style("Note: Aborted early due to rate limiting. Retry later.", fg="yellow"))
+            echo(style("Note: Aborted due to connection issues. Retry later.", fg="yellow"))
 
         # Cleanup
         # Always disconnect uids_db (opened in dry-run mode too for UID caching)
