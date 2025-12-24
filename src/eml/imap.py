@@ -102,8 +102,31 @@ class IMAPClient:
                 pass
             self._conn = None
 
-    def list_folders(self) -> list[tuple[str, str, int | None]]:
-        """List all folders. Returns [(flags, delimiter, name), ...]."""
+    def _quote_folder(self, folder: str) -> str:
+        """Quote folder name if it contains spaces or special chars."""
+        if ' ' in folder or any(c in folder for c in '(){}[]"\\'):
+            # Escape any existing quotes and wrap in quotes
+            return '"' + folder.replace('\\', '\\\\').replace('"', '\\"') + '"'
+        return folder
+
+    def get_folder_status(self, folder: str) -> int | None:
+        """Get message count for a folder using STATUS (faster than SELECT)."""
+        quoted = self._quote_folder(folder)
+        typ, data = self.conn.status(quoted, "(MESSAGES)")
+        if typ != "OK":
+            return None
+        # Parse response like: b'"folder name" (MESSAGES 42)'
+        if data and data[0]:
+            decoded = data[0].decode() if isinstance(data[0], bytes) else data[0]
+            match = re.search(r'MESSAGES\s+(\d+)', decoded)
+            if match:
+                return int(match.group(1))
+        return None
+
+    def list_folders(self) -> list[tuple[str, str, str, int | None]]:
+        """List all folders. Returns [(flags, delimiter, name, count), ...]."""
+        import sys
+
         typ, data = self.conn.list()
         if typ != "OK":
             raise RuntimeError(f"Failed to list folders: {data}")
@@ -118,11 +141,16 @@ class IMAPClient:
             match = re.match(r'\(([^)]*)\)\s+"([^"]+)"\s+"?([^"]+)"?', decoded)
             if match:
                 flags, delim, name = match.groups()
-                # Get message count for folder
-                try:
-                    count, _ = self.select_folder(name, readonly=True)
-                except Exception:
+                # Skip STATUS for folders that can't be selected
+                if "\\Noselect" in flags:
                     count = None
+                else:
+                    # Get message count using STATUS (faster than SELECT)
+                    try:
+                        count = self.get_folder_status(name)
+                    except Exception as e:
+                        print(f"Warning: couldn't get count for '{name}': {e}", file=sys.stderr)
+                        count = None
                 folders.append((flags, delim, name, count))
         return folders
 
@@ -134,7 +162,8 @@ class IMAPClient:
 
     def select_folder(self, folder: str, readonly: bool = True) -> tuple[int, int]:
         """Select a folder, return (message_count, uidvalidity)."""
-        typ, data = self.conn.select(folder, readonly=readonly)
+        quoted = self._quote_folder(folder)
+        typ, data = self.conn.select(quoted, readonly=readonly)
         if typ != "OK":
             raise RuntimeError(f"Failed to select folder {folder}: {data}")
         count = int(data[0])
