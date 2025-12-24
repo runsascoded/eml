@@ -10,6 +10,7 @@ Or directly: python -m eml.web
 
 import asyncio
 import email
+from email import policy
 import json
 import os
 import re
@@ -445,7 +446,7 @@ def api_attachment(path: str, filename: str):
         return JSONResponse({"error": f"Email not found: {path}"}, status_code=404)
 
     with open(eml_path, "rb") as f:
-        msg = email.message_from_binary_file(f)
+        msg = email.message_from_binary_file(f, policy=policy.default)
 
     # Find the attachment
     if msg.is_multipart():
@@ -455,11 +456,13 @@ def api_attachment(path: str, filename: str):
                 payload = part.get_payload(decode=True)
                 content_type = part.get_content_type()
                 if payload:
+                    # Use RFC 5987 encoding for non-ASCII filenames
+                    encoded_filename = quote(filename)
                     return Response(
                         content=payload,
                         media_type=content_type,
                         headers={
-                            "Content-Disposition": f'inline; filename="{filename}"',
+                            "Content-Disposition": f"inline; filename*=UTF-8''{encoded_filename}",
                         },
                     )
 
@@ -761,7 +764,7 @@ def count_attachments(root: Path, local_path: str | None) -> int:
         return 0
     try:
         with open(eml_path, "rb") as f:
-            msg = email.message_from_binary_file(f)
+            msg = email.message_from_binary_file(f, policy=policy.default)
         count = 0
         if msg.is_multipart():
             for part in msg.walk():
@@ -1274,6 +1277,36 @@ _ui_dist_dir = Path(__file__).parent.parent.parent / "ui" / "dist"
 if _ui_dist_dir.exists():
     from fastapi.staticfiles import StaticFiles
     app.mount("/assets", StaticFiles(directory=_ui_dist_dir / "assets"), name="assets")
+
+
+@app.get("/{path:path}", response_class=HTMLResponse)
+def spa_catchall(path: str):
+    """Catch-all: serve static files from ui/dist, or index.html for SPA routing."""
+    # Check if it's a static file in ui/dist
+    static_path = _ui_dist_dir / path
+    if static_path.is_file() and _ui_dist_dir.exists():
+        content = static_path.read_bytes()
+        # Guess content type
+        suffix = static_path.suffix.lower()
+        media_types = {
+            ".svg": "image/svg+xml",
+            ".png": "image/png",
+            ".ico": "image/x-icon",
+            ".js": "application/javascript",
+            ".css": "text/css",
+            ".json": "application/json",
+        }
+        media_type = media_types.get(suffix, "application/octet-stream")
+        return Response(content=content, media_type=media_type)
+
+    # Otherwise serve index.html for SPA routing
+    index_path = _ui_dist_dir / "index.html"
+    if not index_path.exists():
+        return HTMLResponse(
+            "<h1>UI not built</h1><p>Run <code>cd ui && pnpm build</code> to build the React frontend.</p>",
+            status_code=503,
+        )
+    return HTMLResponse(index_path.read_text())
 
 
 def main(host: str = "127.0.0.1", port: int = 8765, reload: bool = False):
