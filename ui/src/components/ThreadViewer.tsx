@@ -39,7 +39,7 @@ const makeExpandedParam = (messageCount: number): Param<number[]> => ({
   },
 })
 
-// Sandboxed iframe component for rendering email HTML
+// Sandboxed iframe component for rendering email HTML with quote folding
 function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [height, setHeight] = useState(400)
@@ -74,8 +74,10 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
   const bgColor = isDark ? '#333333' : '#ffffff'
   const textColor = isDark ? '#ffffff' : '#1f2328'
   const linkColor = isDark ? '#6cb6ff' : '#0969da'
+  const mutedColor = isDark ? '#888888' : '#666666'
+  const borderColor = isDark ? '#555555' : '#dddddd'
 
-  // Wrap HTML with base styles that adapt to dark mode
+  // Wrap HTML with base styles and quote-folding script
   const wrappedHtml = `
     <!DOCTYPE html>
     <html>
@@ -93,6 +95,27 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
         }
         img { max-width: 100%; height: auto; }
         a { color: ${linkColor}; }
+        /* Quote folding styles */
+        .quote-wrapper { margin: 8px 0; }
+        .quote-toggle {
+          display: inline-block;
+          padding: 4px 10px;
+          font-size: 12px;
+          color: ${mutedColor};
+          background: transparent;
+          border: 1px solid ${borderColor};
+          border-radius: 4px;
+          cursor: pointer;
+          margin-bottom: 4px;
+        }
+        .quote-toggle:hover { background: ${isDark ? '#444' : '#f5f5f5'}; }
+        .quote-content.collapsed { display: none; }
+        blockquote, .gmail_quote {
+          margin: 8px 0;
+          padding-left: 12px;
+          border-left: 3px solid ${borderColor};
+          color: ${mutedColor};
+        }
         /* Force text colors in dark mode to override inline styles */
         ${isDark ? `
         *, *::before, *::after {
@@ -103,10 +126,74 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
         table, tr, td, th, div, span, p {
           background-color: transparent !important;
         }
+        blockquote, blockquote *, .gmail_quote, .gmail_quote * {
+          color: ${mutedColor} !important;
+        }
         ` : ''}
       </style>
     </head>
     <body>${html}</body>
+    <script>
+      (function() {
+        // Find and wrap blockquotes with toggle buttons
+        function wrapQuotes() {
+          const quotes = document.querySelectorAll('blockquote, .gmail_quote');
+          quotes.forEach((quote, i) => {
+            // Skip if already wrapped
+            if (quote.parentElement?.classList?.contains('quote-wrapper')) return;
+            // Skip nested quotes
+            if (quote.closest('.quote-wrapper')) return;
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'quote-wrapper';
+
+            const toggle = document.createElement('button');
+            toggle.className = 'quote-toggle';
+            toggle.textContent = '••• Show quoted text';
+            toggle.onclick = function(e) {
+              e.preventDefault();
+              const content = wrapper.querySelector('.quote-content');
+              if (content.classList.contains('collapsed')) {
+                content.classList.remove('collapsed');
+                toggle.textContent = '••• Hide quoted text';
+              } else {
+                content.classList.add('collapsed');
+                toggle.textContent = '••• Show quoted text';
+              }
+              // Notify parent of height change
+              window.parent.postMessage({ type: 'resize' }, '*');
+            };
+
+            const content = document.createElement('div');
+            content.className = 'quote-content collapsed';
+
+            quote.parentNode.insertBefore(wrapper, quote);
+            wrapper.appendChild(toggle);
+            content.appendChild(quote);
+            wrapper.appendChild(content);
+          });
+        }
+
+        // Also detect "On ... wrote:" patterns followed by content
+        function wrapWrotePatterns() {
+          const walker = document.createTreeWalker(
+            document.body,
+            NodeFilter.SHOW_TEXT,
+            null
+          );
+          const wroteNodes = [];
+          while (walker.nextNode()) {
+            const text = walker.currentNode.textContent || '';
+            if (/^On\\s+.{10,80}\\s+wrote:\\s*$/m.test(text)) {
+              wroteNodes.push(walker.currentNode);
+            }
+          }
+          // Process found nodes (limited implementation)
+        }
+
+        setTimeout(wrapQuotes, 100);
+      })();
+    </script>
     </html>
   `
 
@@ -114,7 +201,7 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
     <iframe
       ref={iframeRef}
       srcDoc={wrappedHtml}
-      sandbox="allow-same-origin"
+      sandbox="allow-same-origin allow-scripts"
       style={{
         width: '100%',
         height: `${height}px`,
@@ -126,15 +213,65 @@ function SandboxedEmailHtml({ html, isDark }: { html: string; isDark: boolean })
   )
 }
 
-// Component to render email body
+// Component to render email body with quote folding
 function EmailBodyWithQuotes({ html, plain, isDark }: { html?: string; plain?: string; isDark: boolean }) {
+  const [quotesExpanded, setQuotesExpanded] = useState(false)
+
   if (html) {
     // Use sandboxed iframe for HTML emails to prevent style leakage
     return <SandboxedEmailHtml html={html} isDark={isDark} />
   }
 
   if (plain) {
-    return <pre>{plain}</pre>
+    // Parse plain text to separate main content from quoted text
+    const lines = plain.split('\n')
+    const mainLines: string[] = []
+    const quotedLines: string[] = []
+    let inQuotedSection = false
+
+    for (const line of lines) {
+      const trimmed = line.trim()
+      // Detect start of quoted section
+      if (!inQuotedSection && /^On\s+.{10,80}\s+wrote:\s*$/i.test(trimmed)) {
+        inQuotedSection = true
+        quotedLines.push(line)
+        continue
+      }
+      // Lines starting with > are quoted
+      if (trimmed.startsWith('>')) {
+        inQuotedSection = true
+        quotedLines.push(line)
+        continue
+      }
+      // If we're in quoted section and hit non-quoted line, stay in quoted
+      // (email chains often have attribution lines without >)
+      if (inQuotedSection) {
+        quotedLines.push(line)
+      } else {
+        mainLines.push(line)
+      }
+    }
+
+    const hasQuotes = quotedLines.length > 0
+
+    return (
+      <div className="plain-text-body">
+        <pre>{mainLines.join('\n')}</pre>
+        {hasQuotes && (
+          <div className="quoted-section">
+            <button
+              className="quote-toggle-btn"
+              onClick={() => setQuotesExpanded(!quotesExpanded)}
+            >
+              {quotesExpanded ? '••• Hide quoted text' : '••• Show quoted text'}
+            </button>
+            {quotesExpanded && (
+              <pre className="quoted-text">{quotedLines.join('\n')}</pre>
+            )}
+          </div>
+        )}
+      </div>
+    )
   }
 
   return null
@@ -419,7 +556,7 @@ function MessageCard({
           <span className="sender-name">{getSenderName(msg.from_addr)}</span>
           {!isExpanded && (
             <span className="snippet">
-              {msg.subject || '(no subject)'}
+              {msg.snippet || msg.subject || '(no subject)'}
             </span>
           )}
         </div>

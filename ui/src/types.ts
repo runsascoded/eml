@@ -192,6 +192,7 @@ export interface ThreadMessage {
   from_addr: string | null
   to_addr: string | null
   attachment_count?: number
+  snippet?: string | null
 }
 
 export interface ThreadResponse {

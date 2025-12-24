@@ -42,6 +42,57 @@ def extract_folder(path: str) -> str:
     return parts[0] if parts else ""
 
 
+# Pattern to match "On <date> <name> wrote:" lines (various formats)
+WROTE_PATTERN = re.compile(
+    r'^On\s+.{10,80}\s+wrote:\s*$|'  # "On Mon, Jan 1, 2024 at 10:00 AM John wrote:"
+    r'^-+\s*Original Message\s*-+|'  # "--- Original Message ---"
+    r'^From:\s+.+$',  # "From: John Smith" in quoted headers
+    re.MULTILINE | re.IGNORECASE
+)
+
+
+def extract_snippet(body_text: str | None, max_len: int = 150) -> str | None:
+    """Extract a snippet from body text, excluding quoted content.
+
+    Removes:
+    - Lines starting with '>' (quoted text)
+    - "On ... wrote:" attribution lines
+    - Signature blocks (lines after "-- ")
+    """
+    if not body_text:
+        return None
+
+    lines = body_text.split('\n')
+    clean_lines = []
+
+    for line in lines:
+        stripped = line.strip()
+        # Skip empty lines at start
+        if not clean_lines and not stripped:
+            continue
+        # Stop at signature delimiter
+        if stripped == '--' or stripped == '-- ':
+            break
+        # Skip quoted lines
+        if stripped.startswith('>'):
+            continue
+        # Skip "On ... wrote:" lines
+        if WROTE_PATTERN.match(stripped):
+            continue
+        clean_lines.append(stripped)
+
+    # Join and truncate
+    text = ' '.join(clean_lines)
+    # Collapse multiple spaces
+    text = re.sub(r'\s+', ' ', text).strip()
+
+    if len(text) > max_len:
+        # Try to break at word boundary
+        text = text[:max_len].rsplit(' ', 1)[0] + '…'
+
+    return text if text else None
+
+
 def get_root() -> Path:
     """Get project root, with fallback for when not in project dir."""
     try:
@@ -750,6 +801,7 @@ def api_thread_by_slug(slug: str, limit: int = 100):
                     "from_addr": m.from_addr,
                     "to_addr": m.to_addr,
                     "attachment_count": count_attachments(root, m.path),
+                    "snippet": extract_snippet(m.body_text),
                 }
                 for m in messages
             ],
