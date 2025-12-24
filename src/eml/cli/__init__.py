@@ -19,7 +19,7 @@ from .utils import AliasGroup
 # Import command groups and commands
 from .account import account
 from .attachments import attachments
-from .index_cmds import fsck, index, index_fts, uids
+from .index_cmds import fsck, index, uids
 from .migrate_db import rebuild_index
 from .misc import convert, folders, init, ingest, ls, tags
 from .parquet_cmds import export_uids, import_uids, uids_stats
@@ -55,7 +55,6 @@ main.add_command(convert)
 main.add_command(folders)
 main.add_command(fsck)
 main.add_command(index)
-main.add_command(index_fts)
 main.add_command(ingest)
 main.add_command(init)
 main.add_command(ls)

@@ -43,14 +43,9 @@ def export_uids_to_parquet(eml_dir: Path, output_path: Path | None = None) -> Pa
     db_path = eml_dir / "uids.db"
 
     if not db_path.exists():
-        # Fall back to pulls.db for migration
-        db_path = eml_dir / "pulls.db"
-        table_name = "pulled_messages"
-    else:
-        table_name = "pulled_uids"
-
-    if not db_path.exists():
         raise FileNotFoundError(f"No UID database found at {db_path}")
+
+    table_name = "pulled_uids"
 
     conn = sqlite3.connect(db_path)
     cur = conn.execute(f"""

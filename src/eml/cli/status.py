@@ -13,8 +13,9 @@ from rich.console import Console
 from rich.table import Table
 
 from ..config import get_eml_root
-from ..pulls import get_pulls_db
 from ..storage import MessageStorage, get_msgs_db_path
+from ..syncs import get_syncs_db
+from ..uids import get_uids_db
 
 from .utils import (
     err,
@@ -96,42 +97,43 @@ def status(color: bool, folder: tuple[str, ...]):
     print(f"{CYAN}Total files:{RESET}     {total}")
     print(f"{YELLOW}Pending retry:{RESET}  {total_failures}")
 
-    # Show pulls.db stats if available
-    pulls_db_path = root / ".eml" / "pulls.db"
-    if pulls_db_path.exists():
+    # Show uids.db stats if available
+    uids_db_path = root / ".eml" / "uids.db"
+    if uids_db_path.exists():
         try:
-            pulls_db = get_pulls_db(root)
-            pulls_db.connect()
-            stats = pulls_db.get_stats()
+            uids_db = get_uids_db(root)
+            uids_db.connect()
+            stats = uids_db.get_stats()
             pulled_total = stats.get("total", 0)
             print(f"{GREEN}Pulled UIDs:{RESET}    {pulled_total:,}")
             if stats.get("folders"):
                 for folder_name, count in sorted(stats["folders"].items()):
                     if not folder_filter or folder_name in folder_filter:
                         print(f"  {folder_name}: {count:,}")
-            pulls_db.disconnect()
+            uids_db.disconnect()
         except Exception:
             pass
     print()
 
-    # Hourly distribution (last 24h) - prefer pulls.db, fallback to filesystem
+    # Hourly distribution (last 24h) - use syncs.db, fallback to filesystem
     print(f"{BOLD}Downloads by hour (last 24h):{RESET}")
-    hourly_data: list[tuple[str, int]] = []
-    pulls_db_path = root / ".eml" / "pulls.db"
-    if pulls_db_path.exists():
+    hourly_data: list[tuple[str, int, int, int]] = []
+    syncs_db_path = root / ".eml" / "syncs.db"
+    if syncs_db_path.exists():
         try:
-            pulls_db = get_pulls_db(root)
-            pulls_db.connect()
-            hourly_data = pulls_db.get_pulls_by_hour(limit_hours=24)
-            pulls_db.disconnect()
+            syncs_db = get_syncs_db(root)
+            syncs_db.connect()
+            hourly_data = syncs_db.get_activity_by_hour(limit_hours=24)
+            syncs_db.disconnect()
         except Exception:
             pass
 
     if hourly_data:
-        # From pulls.db - data is [(hour_str, count), ...] most recent first
-        for hour_str, count in reversed(hourly_data):
-            bar = '█' * (count // 50)
-            print(f"  {hour_str}  {count:4d} {bar}")
+        # From syncs.db - data is [(hour_str, new, deduped, failed), ...] most recent first
+        for hour_str, new_count, deduped_count, failed_count in reversed(hourly_data):
+            total_count = new_count + deduped_count
+            bar = '█' * (total_count // 50)
+            print(f"  {hour_str}  {total_count:4d} {bar}")
     else:
         # Fallback to filesystem mtime
         hourly = defaultdict(int)
@@ -148,26 +150,28 @@ def status(color: bool, folder: tuple[str, ...]):
             print(f"  {hour_key:%Y-%m-%d %H}:00  {count:4d} {bar}")
     print()
 
-    # Last 10 downloaded (oldest first, most recent at bottom) - prefer pulls.db
+    # Last 10 downloaded (oldest first, most recent at bottom) - use syncs.db
     print(f"{BOLD}Last 10 downloaded:{RESET}")
-    recent_pulls: list = []
-    if pulls_db_path.exists():
+    recent_messages: list = []
+    if syncs_db_path.exists():
         try:
-            pulls_db = get_pulls_db(root)
-            pulls_db.connect()
-            recent_pulls = pulls_db.get_recent_pulls(limit=10, with_path_only=True)
-            pulls_db.disconnect()
+            syncs_db = get_syncs_db(root)
+            syncs_db.connect()
+            recent_messages = syncs_db.get_recent_sync_messages(limit=10)
+            syncs_db.disconnect()
         except Exception:
             pass
 
-    if recent_pulls:
-        # From pulls.db - data is most recent first, reverse for display
-        for rp in reversed(recent_pulls):
-            folder_name = os.path.dirname(rp.local_path)
-            fname = os.path.basename(rp.local_path).removesuffix('.eml')
+    if recent_messages:
+        # From syncs.db - data is most recent first, reverse for display
+        for msg in reversed(recent_messages):
+            if not msg.path:
+                continue
+            folder_name = os.path.dirname(msg.path)
+            fname = os.path.basename(msg.path).removesuffix('.eml')
             if len(fname) > 45:
                 fname = fname[:42] + '...'
-            print(f"  {DIM}{rp.pulled_at:%Y-%m-%d %H:%M:%S}{RESET} {GREEN}{folder_name}/{RESET}{fname}")
+            print(f"  {DIM}{msg.synced_at:%Y-%m-%d %H:%M:%S}{RESET} {GREEN}{folder_name}/{RESET}{fname}")
     else:
         # Fallback to filesystem mtime
         files.sort(reverse=True)

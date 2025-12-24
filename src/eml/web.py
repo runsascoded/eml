@@ -899,13 +899,10 @@ def _find_folder_roots(account_path: Path) -> list[Path]:
 
 @app.get("/api/fs-folders")
 def api_fs_folders(account: str | None = None):
-    """Get folders from filesystem layout (not pulls.db).
+    """Get folders from filesystem layout.
 
-    This lists folders that exist on disk, which may differ from
-    what's tracked in pulls.db (e.g., v1 pulls without db tracking).
-
-    Folders are identified by finding directories that contain YYYY
-    subdirectories (our date-organized .eml tree structure).
+    Lists folders by scanning for directories that contain YYYY
+    subdirectories (date-organized .eml tree structure).
 
     Supports two layouts:
     1. Single-account: <root>/<folder>/YYYY/... (account defaults to "_")

@@ -20,7 +20,7 @@ from rich.progress import (
 
 from ..config import AccountConfig, find_eml_root, get_eml_root, load_config
 from ..imap import GmailClient, IMAPClient, ZohoClient
-from ..pulls import get_pulls_db
+from ..uids import get_uids_db
 
 from .utils import err, get_account_any, get_imap_client, require_init
 
@@ -167,7 +167,7 @@ def uids(
     unpulled: bool,
     account: str,
 ):
-    """Query UID sets from pulls.db.
+    """Query UID sets from uids.db.
 
     \b
     Examples:
@@ -181,19 +181,19 @@ def uids(
     import json as json_module
 
     root = get_eml_root()
-    pulls_db_path = root / ".eml" / "pulls.db"
-    if not pulls_db_path.exists():
-        err("No pulls.db found. Run 'eml backfill' first.")
+    uids_db_path = root / ".eml" / "uids.db"
+    if not uids_db_path.exists():
+        err("No uids.db found. Run 'eml backfill' first.")
         sys.exit(1)
 
-    # Need UIDVALIDITY - get from pulls.db
-    pulls_db = get_pulls_db(root)
-    pulls_db.connect()
+    # Need UIDVALIDITY - get from uids.db
+    uids_db = get_uids_db(root)
+    uids_db.connect()
 
-    uidvalidity = pulls_db.get_uidvalidity(account, folder)
+    uidvalidity = uids_db.get_uidvalidity(account, folder)
     if not uidvalidity:
         # Try server_folders table
-        cur = pulls_db.conn.execute("""
+        cur = uids_db.conn.execute("""
             SELECT uidvalidity FROM server_folders
             WHERE account = ? AND folder = ?
         """, (account, folder))
@@ -202,30 +202,30 @@ def uids(
             uidvalidity = row["uidvalidity"]
         else:
             err(f"No UIDVALIDITY found for {account}/{folder}. Run backfill first.")
-            pulls_db.disconnect()
+            uids_db.disconnect()
             sys.exit(1)
 
     result_uids: set[int] = set()
     query_name = ""
 
     if no_mid:
-        result_uids = pulls_db.get_uids_without_message_id(account, folder, uidvalidity)
+        result_uids = uids_db.get_uids_without_message_id(account, folder, uidvalidity)
         query_name = "UIDs without Message-ID"
     elif unpulled:
-        result_uids = pulls_db.get_unpulled_uids(account, folder, uidvalidity)
+        result_uids = uids_db.get_unpulled_uids(account, folder, uidvalidity)
         query_name = "Unpulled UIDs (on server, not pulled)"
     elif server:
-        result_uids = pulls_db.get_server_uids(account, folder, uidvalidity)
+        result_uids = uids_db.get_server_uids(account, folder, uidvalidity)
         query_name = "Server UIDs"
     elif pulled:
-        result_uids = pulls_db.get_pulled_uids(account, folder, uidvalidity)
+        result_uids = uids_db.get_pulled_uids(account, folder, uidvalidity)
         query_name = "Pulled UIDs"
     else:
         # Default: show summary
-        server_count = pulls_db.get_server_uid_count(account, folder)
-        pulled_count = pulls_db.get_pulled_count(account, folder, uidvalidity)
-        unpulled_uids = pulls_db.get_unpulled_uids(account, folder, uidvalidity)
-        no_mid_uids = pulls_db.get_uids_without_message_id(account, folder, uidvalidity)
+        server_count = uids_db.get_server_uid_count(account, folder)
+        pulled_count = uids_db.get_pulled_count(account, folder, uidvalidity)
+        unpulled_uids = uids_db.get_unpulled_uids(account, folder, uidvalidity)
+        no_mid_uids = uids_db.get_uids_without_message_id(account, folder, uidvalidity)
 
         if output_json:
             print(json_module.dumps({
@@ -246,10 +246,10 @@ def uids(
             echo(f"Pulled UIDs:    {pulled_count:,}")
             echo(f"Unpulled UIDs:  {len(unpulled_uids):,}")
             echo(f"No Message-ID:  {len(no_mid_uids):,}")
-        pulls_db.disconnect()
+        uids_db.disconnect()
         return
 
-    pulls_db.disconnect()
+    uids_db.disconnect()
 
     # Output
     uid_list = sorted(result_uids)
@@ -477,177 +477,3 @@ def fsck(folder: str, output_json: bool, show_missing: bool, verbose: bool, acco
 
     finally:
         client.disconnect()
-
-
-@click.command(name="index-fts")
-@require_init
-@option('-j', '--jobs', type=int, default=8, help="Number of parallel workers (default: 8)")
-@option('-l', '--limit', type=int, help="Limit number of messages to process")
-@option('-R', '--rebuild', is_flag=True, help="Rebuild entire FTS index from scratch")
-@option('-v', '--verbose', is_flag=True, help="Show progress for each message")
-def index_fts(jobs: int, limit: int | None, rebuild: bool, verbose: bool):
-    """Build or update FTS (full-text search) index.
-
-    \b
-    Examples:
-      eml index-fts           # Update FTS for messages with local_path but no body_text
-      eml index-fts -R        # Rebuild entire FTS index from scratch
-      eml index-fts -l 100    # Process at most 100 messages
-
-    The FTS index enables full-text search across subject, body, from, and to fields.
-    New messages pulled after this update will be indexed automatically.
-    """
-    from email import policy
-    from email.parser import BytesParser
-    from pathlib import Path
-
-    from ..parsing import extract_body_text
-
-    root = get_eml_root()
-    pulls_db = get_pulls_db(root)
-    pulls_db.connect()
-
-    try:
-        if rebuild:
-            echo("Rebuilding FTS index from scratch...")
-            count = pulls_db.rebuild_fts_index()
-            echo(f"Indexed {count:,} messages")
-            return
-
-        # Find messages with local_path but missing FTS fields
-        cur = pulls_db.conn.execute("""
-            SELECT rowid, message_id, local_path, subject, from_addr, to_addr, body_text
-            FROM pulled_messages
-            WHERE local_path IS NOT NULL
-              AND message_id IS NOT NULL
-              AND (body_text IS NULL OR body_text = '')
-            ORDER BY rowid DESC
-        """ + (f" LIMIT {limit}" if limit else ""))
-
-        rows = cur.fetchall()
-        if not rows:
-            echo("No messages need FTS indexing")
-            return
-
-        echo(f"Processing {len(rows):,} messages with {jobs} workers...")
-
-        console = Console()
-        indexed = 0
-        skipped = 0
-        errors = 0
-
-        # Helper function for parallel file reading/parsing (I/O-bound)
-        def process_file(row):
-            """Read and parse a single .eml file. Returns extracted data or error."""
-            rowid = row["rowid"]
-            message_id = row["message_id"]
-            local_path = row["local_path"]
-            subject = row["subject"]
-            from_addr = row["from_addr"]
-            to_addr = row["to_addr"]
-
-            eml_path = root / local_path
-            if not eml_path.exists():
-                return {"status": "skipped", "local_path": local_path}
-
-            try:
-                raw = eml_path.read_bytes()
-                body_text = extract_body_text(raw)
-
-                # Also extract from/to if missing
-                if not from_addr or not to_addr:
-                    msg = BytesParser(policy=policy.default).parsebytes(raw)
-                    if not from_addr:
-                        from_addr = msg.get("From", "")
-                    if not to_addr:
-                        to_addr = msg.get("To", "")
-
-                return {
-                    "status": "ok",
-                    "rowid": rowid,
-                    "message_id": message_id,
-                    "subject": subject,
-                    "from_addr": from_addr,
-                    "to_addr": to_addr,
-                    "body_text": body_text,
-                    "local_path": local_path,
-                }
-            except Exception as e:
-                return {"status": "error", "local_path": local_path, "error": str(e)}
-
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TaskProgressColumn(),
-            TimeElapsedColumn(),
-            console=console,
-        ) as progress:
-            task = progress.add_task("Indexing FTS...", total=len(rows))
-
-            # Process files in parallel, write to DB sequentially
-            with ThreadPoolExecutor(max_workers=jobs) as executor:
-                futures = {executor.submit(process_file, row): row for row in rows}
-
-                batch = []
-                for future in as_completed(futures):
-                    result = future.result()
-                    progress.advance(task)
-
-                    if result["status"] == "skipped":
-                        skipped += 1
-                        if verbose:
-                            console.print(f"[yellow]Skip[/] {result['local_path']} (file not found)")
-                    elif result["status"] == "error":
-                        errors += 1
-                        if verbose:
-                            console.print(f"[red]Error[/] {result['local_path']}: {result['error']}")
-                    else:
-                        batch.append(result)
-                        indexed += 1
-                        if verbose:
-                            console.print(f"[green]OK[/] {result['local_path'][:60]}")
-
-                    # Batch write every 100 results
-                    if len(batch) >= 100:
-                        for r in batch:
-                            # Update from/to in pulled_messages (body_text only stored in FTS)
-                            pulls_db.conn.execute("""
-                                UPDATE pulled_messages
-                                SET from_addr = ?, to_addr = ?
-                                WHERE rowid = ?
-                            """, (r["from_addr"], r["to_addr"], r["rowid"]))
-                            pulls_db.conn.execute("DELETE FROM messages_fts WHERE message_id = ?", (r["message_id"],))
-                            pulls_db.conn.execute("""
-                                INSERT INTO messages_fts(message_id, subject, body_text, from_addr, to_addr)
-                                VALUES (?, ?, ?, ?, ?)
-                            """, (r["message_id"], r["subject"], r["body_text"], r["from_addr"], r["to_addr"]))
-                        pulls_db.conn.commit()
-                        batch = []
-
-                # Write remaining batch
-                for r in batch:
-                    # Update from/to in pulled_messages (body_text only stored in FTS)
-                    pulls_db.conn.execute("""
-                        UPDATE pulled_messages
-                        SET from_addr = ?, to_addr = ?
-                        WHERE rowid = ?
-                    """, (r["from_addr"], r["to_addr"], r["rowid"]))
-                    pulls_db.conn.execute("DELETE FROM messages_fts WHERE message_id = ?", (r["message_id"],))
-                    pulls_db.conn.execute("""
-                        INSERT INTO messages_fts(message_id, subject, body_text, from_addr, to_addr)
-                        VALUES (?, ?, ?, ?, ?)
-                    """, (r["message_id"], r["subject"], r["body_text"], r["from_addr"], r["to_addr"]))
-                pulls_db.conn.commit()
-
-        echo()
-        echo(f"Indexed: {indexed:,}")
-        if skipped:
-            echo(style(f"Skipped: {skipped:,}", fg="yellow"))
-        if errors:
-            echo(style(f"Errors:  {errors:,}", fg="red"))
-
-    finally:
-        pulls_db.disconnect()

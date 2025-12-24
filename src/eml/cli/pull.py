@@ -21,9 +21,9 @@ from ..config import AccountConfig, PullFailure, find_eml_root, load_config, loa
 from ..imap import IMAPClient
 from ..index import FileIndex
 from ..layouts.path_template import content_hash
-from ..pulls import PullsDB, get_pulls_db
 from ..storage import MessageStorage, get_msgs_db_path
 from ..syncs import SyncsDB, get_syncs_db
+from ..uids import UidsDB, get_uids_db
 
 from .utils import (
     clear_sync_status,
@@ -143,28 +143,28 @@ def pull(
             if not dry_run:
                 storage.connect()
 
-        # Open pulls.db for UID tracking (delegates to uids.db if available)
+        # Open uids.db for UID tracking (delegates to uids.db if available)
         # Also open in dry-run mode for UID caching (metadata only, safe)
-        pulls_db: PullsDB | None = None
+        uids_db: UidsDB | None = None
         syncs_db: SyncsDB | None = None
         pulled_uids: set[int] = set()
         stored_uidvalidity: int | None = None
         sync_run_id: int | None = None
 
         if has_cfg:
-            pulls_db = get_pulls_db(root)
-            pulls_db.connect()
+            uids_db = get_uids_db(root)
+            uids_db.connect()
             # Check for UIDVALIDITY change
-            stored_uidvalidity = pulls_db.get_uidvalidity(account, src_folder)
+            stored_uidvalidity = uids_db.get_uidvalidity(account, src_folder)
             if stored_uidvalidity and stored_uidvalidity != uidvalidity:
                 echo(style(f"UIDVALIDITY changed ({stored_uidvalidity} → {uidvalidity})", fg="yellow"))
                 echo("  Previous pull records are invalid (UIDs reassigned by server)")
                 # Note: We keep the old records for reference but they won't match
-                # Could optionally clear them: pulls_db.clear_folder(account, src_folder, stored_uidvalidity)
+                # Could optionally clear them: uids_db.clear_folder(account, src_folder, stored_uidvalidity)
             # Get UIDs we've already pulled for this UIDVALIDITY
-            pulled_uids = pulls_db.get_pulled_uids(account, src_folder, uidvalidity)
+            pulled_uids = uids_db.get_pulled_uids(account, src_folder, uidvalidity)
             if pulled_uids:
-                echo(f"Already pulled: {len(pulled_uids):,} UIDs (from pulls.db)")
+                echo(f"Already pulled: {len(pulled_uids):,} UIDs (from uids.db)")
 
         # Load previous failures for this account/folder
         failures = {}
@@ -174,11 +174,11 @@ def pull(
         # Get UIDs to fetch - use cached server_uids if available and fresh
         cached_server_uids: set[int] = set()
         cache_is_fresh = False
-        if pulls_db and uidvalidity:
-            cached_server_uids = pulls_db.get_server_uids(account, src_folder, uidvalidity)
+        if uids_db and uidvalidity:
+            cached_server_uids = uids_db.get_server_uids(account, src_folder, uidvalidity)
             if cached_server_uids and cache_ttl > 0:
                 # Check if cache is fresh based on TTL
-                folder_info = pulls_db.get_server_folder_info(account, src_folder)
+                folder_info = uids_db.get_server_folder_info(account, src_folder)
                 if folder_info:
                     _, _, last_checked_str = folder_info
                     last_checked = datetime.fromisoformat(last_checked_str)
@@ -191,8 +191,8 @@ def pull(
         if retry:
             if not failures:
                 echo(style("No failures to retry", fg="yellow"))
-                if pulls_db:
-                    pulls_db.disconnect()
+                if uids_db:
+                    uids_db.disconnect()
                 return
             # Convert int UIDs to bytes (as returned by IMAP search)
             uids = [str(uid).encode() for uid in sorted(failures.keys())]
@@ -210,10 +210,10 @@ def pull(
             echo(f"Server has {len(all_server_uids):,} messages")
 
             # Cache the UIDs for next time (always cache, even in dry-run)
-            if pulls_db and uidvalidity:
+            if uids_db and uidvalidity:
                 uid_list = [(int(u), None) for u in all_server_uids]
-                pulls_db.record_server_uids(account, src_folder, uidvalidity, uid_list)
-                pulls_db.record_server_folder(account, src_folder, uidvalidity, len(all_server_uids))
+                uids_db.record_server_uids(account, src_folder, uidvalidity, uid_list)
+                uids_db.record_server_folder(account, src_folder, uidvalidity, len(all_server_uids))
                 echo(f"Cached {len(all_server_uids):,} UIDs (TTL: {cache_ttl}m)")
 
             if full:
@@ -297,17 +297,13 @@ def pull(
                     consecutive_errors += 1
                     if has_cfg and not dry_run:
                         failures[uid_int] = e
-                        # Record failure in pulls.db for activity tracking
-                        if pulls_db:
-                            pulls_db.record_pull(
-                                account=account,
-                                folder=src_folder,
-                                uidvalidity=uidvalidity,
+                        # Record failure in syncs.db for activity tracking
+                        if syncs_db and sync_run_id:
+                            syncs_db.record_message(
+                                run_id=sync_run_id,
                                 uid=uid_int,
-                                content_hash="",
-                                status="failed",
-                                sync_run_id=sync_run_id,
-                                error_message=str(e),
+                                result="failed",
+                                error=str(e),
                             )
                     if verbose:
                         print_result("fail", f"UID {uid}", str(e))
@@ -377,11 +373,9 @@ def pull(
                         if verbose:
                             print_result("ok", subj)
 
-                    # Record successful pull in pulls.db (even for dupes - we pulled it)
-                    if pulls_db:
-                        msg_date = info.date.isoformat() if info.date else None
-                        msg_status = "skipped" if existing_path else "new"
-                        pulls_db.record_pull(
+                    # Record successful pull in uids.db (even for dupes - we pulled it)
+                    if uids_db:
+                        uids_db.record_pull(
                             account=account,
                             folder=src_folder,
                             uidvalidity=uidvalidity,
@@ -389,14 +383,6 @@ def pull(
                             content_hash=raw_hash,
                             message_id=info.message_id or None,
                             local_path=local_path,
-                            subject=info.subject,
-                            msg_date=msg_date,
-                            status=msg_status,
-                            sync_run_id=sync_run_id,
-                            from_addr=info.from_addr or None,
-                            to_addr=info.to_addr or None,
-                            in_reply_to=info.in_reply_to or None,
-                            references=info.references or None,
                         )
 
                     # Record per-message result in syncs.db for filtering
@@ -422,23 +408,7 @@ def pull(
                     consecutive_errors += 1
                     if has_cfg and not dry_run:
                         failures[uid_int] = e
-                        # Record failure in pulls.db for activity tracking
-                        if pulls_db:
-                            msg_date = info.date.isoformat() if info.date else None
-                            pulls_db.record_pull(
-                                account=account,
-                                folder=src_folder,
-                                uidvalidity=uidvalidity,
-                                uid=uid_int,
-                                content_hash="",
-                                message_id=info.message_id or None,
-                                subject=info.subject,
-                                msg_date=msg_date,
-                                status="failed",
-                                sync_run_id=sync_run_id,
-                                error_message=str(e),
-                            )
-                        # Record per-message failure in syncs.db
+                        # Record failure in syncs.db for activity tracking
                         if syncs_db and sync_run_id:
                             syncs_db.record_message(
                                 run_id=sync_run_id,
@@ -523,9 +493,9 @@ def pull(
                 echo(f"Skipped (duplicate): {skipped}")
             msg_count = layout.count() if has_cfg else storage.count()
             echo(f"Total in storage: {msg_count:,}")
-            # Show pulls.db stats
-            if pulls_db:
-                pulled_count = pulls_db.get_pulled_count(account, src_folder, uidvalidity)
+            # Show uids.db stats
+            if uids_db:
+                pulled_count = uids_db.get_pulled_count(account, src_folder, uidvalidity)
                 echo(f"Pulled UIDs tracked: {pulled_count:,}")
         if failed:
             echo(style(f"Failed: {failed}", fg="red"))
@@ -537,9 +507,9 @@ def pull(
             echo(style("Note: Aborted early due to rate limiting. Retry later.", fg="yellow"))
 
         # Cleanup
-        # Always disconnect pulls_db (opened in dry-run mode too for UID caching)
-        if pulls_db:
-            pulls_db.disconnect()
+        # Always disconnect uids_db (opened in dry-run mode too for UID caching)
+        if uids_db:
+            uids_db.disconnect()
         if syncs_db:
             syncs_db.disconnect()
         if not dry_run:
