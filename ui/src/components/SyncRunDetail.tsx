@@ -161,9 +161,9 @@ export function SyncRunDetail() {
         </div>
 
         <div className="stats-bar">
-          <button className={`stat new ${filter === 'fetched' ? 'active' : ''}`} onClick={() => handleFilterChange(filter === 'fetched' ? 'all' : 'fetched')}>
+          <button className={`stat ${run.operation === 'push' ? 'pushed' : 'new'} ${filter === 'fetched' ? 'active' : ''}`} onClick={() => handleFilterChange(filter === 'fetched' ? 'all' : 'fetched')}>
             <span className="value">{run.fetched}</span>
-            <span className="label">New</span>
+            <span className="label">{run.operation === 'push' ? 'Pushed' : 'New'}</span>
           </button>
           <button className={`stat skipped ${filter === 'skipped' ? 'active' : ''}`} onClick={() => handleFilterChange(filter === 'skipped' ? 'all' : 'skipped')}>
             <span className="value">{run.skipped}</span>
@@ -193,7 +193,7 @@ export function SyncRunDetail() {
             <button
               className={filter === 'fetched' ? 'active' : ''}
               onClick={() => handleFilterChange('fetched')}
-            >New</button>
+            >{run.operation === 'push' ? 'Pushed' : 'New'}</button>
             <button
               className={filter === 'skipped' ? 'active' : ''}
               onClick={() => handleFilterChange('skipped')}

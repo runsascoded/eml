@@ -13,7 +13,9 @@ export function RecentActivity({ pulls }: Props) {
 
   const getBadgeClass = (status: string | null) => {
     switch (status) {
-      case 'new': return 'badge-new'
+      case 'new':
+      case 'fetched': return 'badge-new'
+      case 'pushed': return 'badge-push'
       case 'skipped': return 'badge-skip'
       case 'failed': return 'badge-fail'
       default: return 'badge-new'
@@ -22,7 +24,9 @@ export function RecentActivity({ pulls }: Props) {
 
   const getBadgeText = (status: string | null) => {
     switch (status) {
-      case 'new': return 'NEW'
+      case 'new':
+      case 'fetched': return 'NEW'
+      case 'pushed': return 'PUSH'
       case 'skipped': return 'SKIP'
       case 'failed': return 'FAIL'
       default: return 'NEW'

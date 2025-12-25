@@ -21,7 +21,8 @@ export function SyncStatusBar({ sync }: Props) {
   const pct = sync.total ? Math.round(completed / sync.total * 100) : 0
 
   const details: string[] = []
-  if (fetched > 0) details.push(`${fetched.toLocaleString()} fetched`)
+  const fetchedLabel = sync.operation === 'push' ? 'pushed' : 'fetched'
+  if (fetched > 0) details.push(`${fetched.toLocaleString()} ${fetchedLabel}`)
   if (skipped > 0) details.push(`${skipped.toLocaleString()} skipped`)
   if (failed > 0) details.push(`${failed.toLocaleString()} failed`)
   const detailsStr = details.length ? ` [${details.join(', ')}]` : ''

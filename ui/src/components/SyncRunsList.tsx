@@ -62,7 +62,9 @@ export function SyncRunsList({ runs, compact = false }: Props) {
               <StatusBadge status={run.status} stale={stale} />
             </div>
             <div className="run-stats">
-              <span className="stat new">{run.fetched.toLocaleString()} new</span>
+              <span className={`stat ${run.operation === 'push' ? 'pushed' : 'new'}`}>
+                {run.fetched.toLocaleString()} {run.operation === 'push' ? 'pushed' : 'new'}
+              </span>
               <span className="stat skipped">{run.skipped.toLocaleString()} skipped</span>
               {run.failed > 0 && <span className="stat failed">{run.failed.toLocaleString()} failed</span>}
               <span className="stat total">/ {run.total.toLocaleString()} total</span>

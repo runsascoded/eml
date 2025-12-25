@@ -72,6 +72,10 @@
         color: var(--color-success);
       }
 
+      &.pushed {
+        color: #8b5cf6;
+      }
+
       &.skipped {
         color: var(--color-text-muted);
       }

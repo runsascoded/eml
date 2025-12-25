@@ -143,6 +143,10 @@
           color: var(--color-success);
         }
 
+        &.pushed .value {
+          color: #8b5cf6;
+        }
+
         &.skipped .value {
           color: var(--color-text-muted);
         }
@@ -273,6 +277,11 @@
         &.new, &.fetched {
           background: var(--color-success-bg);
           color: var(--color-success);
+        }
+
+        &.pushed {
+          background: rgba(139, 92, 246, 0.15);
+          color: #8b5cf6;
         }
 
         &.skipped {

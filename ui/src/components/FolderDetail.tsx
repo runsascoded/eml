@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { useFolderDetail, useFolders } from '../hooks/useApi'
+import { useFolderDetail, useFolders, useFolderMessages } from '../hooks/useApi'
 import { SyncRunsList } from './SyncRunsList'
 import './FolderDetail.scss'
 
@@ -7,12 +8,16 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleString()
 }
 
+const PAGE_SIZE = 50
+
 export function FolderDetail() {
   const { folder } = useParams<{ folder: string }>()
+  const [page, setPage] = useState(0)
   // Use "_" as the account for single-account FS-based layout
   const account = '_'
   const { data, loading } = useFolderDetail(account, folder || null)
   const { folders } = useFolders()
+  const { data: messagesData, loading: messagesLoading } = useFolderMessages(folder || null, PAGE_SIZE, page * PAGE_SIZE)
 
   if (loading && !data) {
     return <div className="folder-detail loading">Loading...</div>
@@ -89,42 +94,60 @@ export function FolderDetail() {
         </section>
 
         <section className="messages-section">
-          <h2>Recent Messages ({data.messages.length})</h2>
-          {data.messages.length === 0 ? (
-            <p className="empty">No messages recorded for this folder</p>
+          <h2>
+            Messages
+            {messagesData && ` (${messagesData.total.toLocaleString()})`}
+          </h2>
+          {messagesLoading && !messagesData ? (
+            <p className="loading">Loading messages...</p>
+          ) : !messagesData || messagesData.messages.length === 0 ? (
+            <p className="empty">No emails in this folder</p>
           ) : (
-            <table className="messages-table">
-              <thead>
-                <tr>
-                  <th>UID</th>
-                  <th>Subject</th>
-                  <th>Date</th>
-                  <th>Status</th>
-                  <th>Pulled At</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.messages.map((m) => (
-                  <tr key={m.uid} className={m.status === 'new' ? 'new' : 'skipped'}>
-                    <td className="uid">{m.uid}</td>
-                    <td className="subject">
-                      {m.path ? (
-                        <Link to={`/email/${m.path}`}>{m.subject || '(no subject)'}</Link>
-                      ) : (
-                        <span className="no-link">{m.subject || '(no subject)'}</span>
-                      )}
-                    </td>
-                    <td className="date">{m.msg_date || '-'}</td>
-                    <td className="status">
-                      <span className={`status-pill ${m.status || 'skipped'}`}>
-                        {m.status || 'skipped'}
-                      </span>
-                    </td>
-                    <td className="pulled-at">{formatDate(m.pulled_at)}</td>
+            <>
+              <table className="messages-table">
+                <thead>
+                  <tr>
+                    <th>Subject</th>
+                    <th>From</th>
+                    <th>Date</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {messagesData.messages.map((m) => (
+                    <tr key={m.path}>
+                      <td className="subject">
+                        {m.thread_slug ? (
+                          <Link to={`/thread/${m.thread_slug}`}>{m.subject || '(no subject)'}</Link>
+                        ) : (
+                          <Link to={`/email/${m.path}`}>{m.subject || '(no subject)'}</Link>
+                        )}
+                      </td>
+                      <td className="from">{m.from_addr || '-'}</td>
+                      <td className="date">{m.date ? formatDate(m.date) : '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {messagesData.total > PAGE_SIZE && (
+                <div className="pagination">
+                  <button
+                    disabled={page === 0}
+                    onClick={() => setPage(p => p - 1)}
+                  >
+                    Previous
+                  </button>
+                  <span>
+                    Page {page + 1} of {Math.ceil(messagesData.total / PAGE_SIZE)}
+                  </span>
+                  <button
+                    disabled={(page + 1) * PAGE_SIZE >= messagesData.total}
+                    onClick={() => setPage(p => p + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       </main>

@@ -812,6 +812,27 @@ class FileIndex:
             )
         return [self._row_to_file(row) for row in cur]
 
+    def get_folder_messages(
+        self,
+        folder: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[IndexedFile]:
+        """Get messages in a folder with pagination."""
+        cur = self.conn.execute(
+            "SELECT * FROM files WHERE path LIKE ? ORDER BY date DESC LIMIT ? OFFSET ?",
+            (f"{folder}/%", limit, offset)
+        )
+        return [self._row_to_file(row) for row in cur]
+
+    def count_folder_messages(self, folder: str) -> int:
+        """Count messages in a folder."""
+        cur = self.conn.execute(
+            "SELECT COUNT(*) FROM files WHERE path LIKE ?",
+            (f"{folder}/%",)
+        )
+        return cur.fetchone()[0]
+
     def rebuild_fts(self) -> int:
         """Rebuild FTS index from files table."""
         # Delete and recreate FTS content
