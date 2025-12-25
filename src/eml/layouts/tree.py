@@ -158,15 +158,19 @@ class TreeLayout:
         rel_path = path.relative_to(self._root)
         folder = self._extract_folder(rel_path)
 
+        # Convert headers to strings (email lib can return Header objects)
+        def header_str(val) -> str:
+            return str(val) if val else ""
+
         return StoredMessage(
             message_id=message_id,
             raw=raw,
             folder=folder,
             date=self._parse_date(msg, path),
-            from_addr=msg.get("From", ""),
-            to_addr=msg.get("To", ""),
-            cc_addr=msg.get("Cc", ""),
-            subject=msg.get("Subject", ""),
+            from_addr=header_str(msg.get("From", "")),
+            to_addr=header_str(msg.get("To", "")),
+            cc_addr=header_str(msg.get("Cc", "")),
+            subject=header_str(msg.get("Subject", "")),
             path=path,
         )
 
@@ -206,7 +210,7 @@ class TreeLayout:
         3. File modification time (if path provided)
         """
         # Try Date header first
-        date_str = msg.get("Date", "")
+        date_str = str(msg.get("Date", "") or "")
         if date_str:
             try:
                 parsed = email.utils.parsedate_to_datetime(date_str)
@@ -218,7 +222,7 @@ class TreeLayout:
 
         # Fallback: extract date from Received header
         # Format: "Received: from ... ; Thu, 3 Jun 2021 19:55:17 +0000"
-        received = msg.get("Received", "")
+        received = str(msg.get("Received", "") or "")
         if received and ";" in received:
             date_part = received.split(";", 1)[1].strip()
             try:
