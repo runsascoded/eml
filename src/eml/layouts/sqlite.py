@@ -153,6 +153,11 @@ class SqliteLayout:
             cur = self.conn.execute("SELECT COUNT(*) FROM messages")
         return cur.fetchone()[0]
 
+    def folders(self) -> list[str]:
+        """Get list of unique folder names in storage."""
+        cur = self.conn.execute("SELECT DISTINCT folder FROM messages ORDER BY folder")
+        return [row[0] for row in cur]
+
     def _row_to_message(self, row: sqlite3.Row) -> StoredMessage:
         """Convert database row to StoredMessage."""
         date = None

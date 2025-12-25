@@ -72,6 +72,10 @@ class StorageLayout(Protocol):
         """Count messages, optionally filtered by folder."""
         ...
 
+    def folders(self) -> list[str]:
+        """Get list of unique folder names in storage."""
+        ...
+
 
 def message_id_to_filename(message_id: str) -> str:
     """Convert Message-ID to deterministic filename.

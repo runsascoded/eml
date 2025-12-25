@@ -359,3 +359,32 @@ class TreeLayout:
         """Clear cached index (e.g., after external changes)."""
         self._index = None
         self._hash_index = None
+
+    def folders(self) -> list[str]:
+        """Get list of unique folder names in storage.
+
+        Uses index.db if available, otherwise scans directory structure.
+        Returns folders sorted alphabetically.
+        """
+        # Try index.db first (faster)
+        index_path = self._root / ".eml" / "index.db"
+        if index_path.exists():
+            try:
+                conn = sqlite3.connect(index_path)
+                cur = conn.execute("SELECT DISTINCT folder FROM files ORDER BY folder")
+                folders = [row[0] for row in cur]
+                conn.close()
+                if folders:
+                    return folders
+            except Exception:
+                pass
+
+        # Fall back to scanning directories
+        folders = set()
+        for eml_path in self._root.rglob("*.eml"):
+            if ".eml" in eml_path.parts[:-1]:
+                continue
+            rel_path = eml_path.relative_to(self._root)
+            folder = self._extract_folder(rel_path)
+            folders.add(folder)
+        return sorted(folders)

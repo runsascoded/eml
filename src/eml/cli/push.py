@@ -69,6 +69,251 @@ def map_folder(src_folder: str, dst_type: str) -> str:
     return src_folder
 
 
+def push_folder(
+    src_folder: str,
+    dst_folder: str,
+    layout,
+    syncs_db: SyncsDB | None,
+    client: IMAPClient | None,
+    account: str,
+    dst_type: str,
+    root,
+    has_cfg: bool,
+    dry_run: bool,
+    limit: int | None,
+    allow_missing_dates: bool,
+    max_size: int,
+    delay: float,
+    max_errors: int,
+    verbose: bool,
+    checkpoint_interval: int,
+    console: Console,
+    created_folders: set,
+    run_id: int | None,
+) -> tuple[int, int, int, bool]:
+    """Push messages from a single source folder.
+
+    Returns (pushed, skipped, failed, aborted).
+    """
+    # Display folder mapping
+    if src_folder == dst_folder:
+        echo(f"Folder: {src_folder}")
+    else:
+        echo(f"Folder: {src_folder} → {dst_folder}")
+
+    # Get pushed IDs for this destination folder
+    pushed_set = syncs_db.get_pushed_ids(account, dst_folder) if syncs_db else set()
+
+    # Count messages in this folder
+    folder_count = layout.count(folder=src_folder)
+    echo(f"  Messages: {folder_count:,}")
+
+    # Create iterator for unpushed messages in this folder
+    def iter_unpushed_folder():
+        count = 0
+        for msg in layout.iter_messages(folder=src_folder):
+            if syncs_db and syncs_db.is_pushed(msg.message_id, account, dst_folder):
+                continue
+            if limit and count >= limit:
+                return
+            yield msg
+            count += 1
+
+    # Count unpushed
+    if dry_run:
+        unpushed_list = list(iter_unpushed_folder())
+        total = len(unpushed_list)
+        unpushed_iter = iter(unpushed_list)
+    else:
+        # Estimate for progress bar; actual count may differ
+        already_pushed = len(pushed_set)
+        total = max(0, folder_count - already_pushed)
+        if limit:
+            total = min(total, limit)
+        unpushed_iter = iter_unpushed_folder()
+
+    echo(f"  To push: {total:,}" + (" (estimated)" if not dry_run else ""))
+
+    if total == 0:
+        echo(f"  Nothing to push")
+        return 0, 0, 0, False
+
+    max_size_bytes = max_size * 1024 * 1024
+    pushed = 0
+    failed = 0
+    skipped = 0
+    consecutive_errors = 0
+    aborted = False
+    errors = []
+
+    def print_result(status: str, subj: str, detail: str | None = None):
+        if status == "ok":
+            console.print(f"    [green]✓[/] {subj}")
+        elif status == "dry":
+            console.print(f"    [dim]○ {subj}[/]")
+        elif status == "skip":
+            msg = f"    [yellow]⊘[/] {subj}"
+            if detail:
+                msg += f" [dim yellow]({detail})[/]"
+            console.print(msg)
+        else:
+            msg = f"    [red]✗[/] {subj}"
+            if verbose and detail:
+                msg += f" [dim red]: {detail[:60]}[/]"
+            console.print(msg)
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn(f"[bold blue]{src_folder}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        TextColumn("{task.completed}/{task.total}"),
+        TimeElapsedColumn(),
+        TextColumn("ETA"),
+        TimeRemainingColumn(),
+        console=console,
+    ) as progress:
+        task = progress.add_task("push", total=total)
+
+        for msg_idx, msg in enumerate(unpushed_iter):
+            subj = (msg.subject or "(no subject)")[:60]
+            msg_size = len(msg.raw)
+
+            # Skip oversized messages
+            if msg_size > max_size_bytes:
+                size_mb = msg_size / 1024 / 1024
+                skipped += 1
+                if syncs_db and run_id:
+                    syncs_db.record_message(
+                        run_id, pushed + failed + skipped, "skipped",
+                        error=f"Size {size_mb:.1f}MB > {max_size}MB",
+                        message_id=msg.message_id,
+                    )
+                if verbose:
+                    print_result("skip", subj, f"{size_mb:.1f}MB > {max_size}MB")
+                progress.advance(task)
+                continue
+
+            # Check for missing date
+            if msg.date is None and not allow_missing_dates:
+                failed += 1
+                consecutive_errors += 1
+                path_info = f" ({msg.path})" if hasattr(msg, 'path') and msg.path else ""
+                err_msg = f"No parseable date in headers{path_info}"
+                errors.append((msg, err_msg))
+                if syncs_db and run_id:
+                    syncs_db.record_message(
+                        run_id, pushed + failed + skipped, "failed",
+                        error="No parseable date",
+                        message_id=msg.message_id,
+                    )
+                if verbose:
+                    print_result("fail", subj, "no date")
+                progress.advance(task)
+                continue
+
+            if dry_run:
+                if verbose:
+                    print_result("dry", subj)
+                pushed += 1
+            else:
+                try:
+                    # Create folder if we haven't already
+                    if dst_folder not in created_folders and hasattr(client, 'create_folder'):
+                        client.create_folder(dst_folder)
+                        created_folders.add(dst_folder)
+
+                    # Quote folder name for IMAP
+                    quoted_dst = quote_folder(dst_folder)
+                    success = client.conn.append(
+                        quoted_dst,
+                        None,
+                        imaplib.Time2Internaldate(msg.date.timestamp()) if msg.date else None,
+                        msg.raw,
+                    )
+                    if success[0] == "OK":
+                        if syncs_db:
+                            syncs_db.mark_pushed(msg.message_id, account, dst_folder)
+                            log_pushed_message(account, msg.message_id, str(msg.path) if hasattr(msg, 'path') else None, msg.subject, root)
+                        pushed += 1
+                        consecutive_errors = 0
+                        if syncs_db and run_id:
+                            rel_path = None
+                            if hasattr(msg, 'path') and msg.path:
+                                try:
+                                    rel_path = str(msg.path.relative_to(root))
+                                except ValueError:
+                                    rel_path = str(msg.path)
+                            syncs_db.record_message(
+                                run_id, pushed + failed + skipped, "pushed",
+                                path=rel_path,
+                                message_id=msg.message_id,
+                            )
+                        if verbose:
+                            print_result("ok", subj)
+                    else:
+                        failed += 1
+                        consecutive_errors += 1
+                        err_msg = f"IMAP returned: {success}"
+                        errors.append((msg, err_msg))
+                        if syncs_db and run_id:
+                            syncs_db.record_message(
+                                run_id, pushed + failed + skipped, "failed",
+                                error=err_msg,
+                                message_id=msg.message_id,
+                            )
+                        if verbose:
+                            print_result("fail", subj, err_msg)
+                except Exception as e:
+                    failed += 1
+                    consecutive_errors += 1
+                    errors.append((msg, str(e)))
+                    if syncs_db and run_id:
+                        syncs_db.record_message(
+                            run_id, pushed + failed + skipped, "failed",
+                            error=str(e),
+                            message_id=msg.message_id,
+                        )
+                    if verbose:
+                        print_result("fail", subj, str(e))
+
+            progress.advance(task)
+
+            # Update sync status
+            if has_cfg and not dry_run:
+                update_sync_progress(
+                    completed=pushed + failed + skipped,
+                    skipped=skipped,
+                    failed=failed,
+                    current_subject=subj,
+                    root=root,
+                )
+
+            # Delay between requests
+            if delay > 0 and not dry_run:
+                time.sleep(delay)
+
+            # Abort after too many consecutive errors
+            if consecutive_errors >= max_errors:
+                console.print(f"\n[bold red]Aborting: {consecutive_errors} consecutive errors[/]")
+                aborted = True
+                break
+
+    # Folder summary
+    if pushed or failed or skipped:
+        parts = []
+        if pushed:
+            parts.append(f"pushed {pushed:,}")
+        if skipped:
+            parts.append(f"skipped {skipped:,}")
+        if failed:
+            parts.append(style(f"failed {failed:,}", fg="red"))
+        echo(f"  → {', '.join(parts)}")
+
+    echo()
+    return pushed, skipped, failed, aborted
+
+
 @click.command(no_args_is_help=True)
 @require_init
 @option('-A', '--allow-missing-dates', is_flag=True, help="Allow pushing emails without parseable dates (uses current time)")
@@ -163,87 +408,116 @@ def push(
 
             layout = get_storage_layout(root)
 
-            # For preserve_folders mode, we need to check pushed status per-folder
-            # For single-folder mode, we check against the destination folder
-            if preserve_folders:
-                # We'll check per-message with is_pushed() during iteration
-                pushed_set = set()
+            # Get list of folders to push
+            if source_folder:
+                folders_to_push = [source_folder]
+            elif hasattr(layout, 'folders'):
+                folders_to_push = layout.folders()
             else:
-                pushed_set = syncs_db.get_pushed_ids(account, single_folder)
+                # Fallback: scan all messages to find folders
+                folders_to_push = sorted(set(m.folder for m in layout.iter_messages()))
 
-            # Fast count of total messages (doesn't read file contents)
+            # Fast count of total messages
             with console.status("[bold blue]Counting messages...") as status:
-                if source_folder:
-                    total_count = layout.count(folder=source_folder) if hasattr(layout, 'count') else 0
-                else:
-                    total_count = layout.count() if hasattr(layout, 'count') else 0
+                total_count = layout.count() if hasattr(layout, 'count') else 0
 
             echo(f"Messages in storage: {total_count:,}")
+            echo(f"Folders: {len(folders_to_push)}")
+            echo()
 
-            # Create iterator for unpushed messages (lazy - loads one at a time)
-            def iter_unpushed():
-                count = 0
-                for msg in layout.iter_messages(folder=source_folder):
-                    # Check if already pushed
-                    if preserve_folders:
-                        # Check if pushed to the mapped destination folder
-                        dst = map_folder(msg.folder, dst_type)
-                        if syncs_db.is_pushed(msg.message_id, account, dst):
-                            continue
-                    else:
-                        if msg.message_id in pushed_set:
-                            continue
-
-                    if limit and count >= limit:
-                        return
-                    yield msg
-                    count += 1
-
-            if preserve_folders:
-                # For preserve_folders, we need to check each message's folder mapping
-                # Use total_count as upper bound, actual count determined during iteration
-                if dry_run:
-                    # Count unpushed for dry run display
-                    with console.status("[bold blue]Checking folder status...") as status:
-                        unpushed_list = list(iter_unpushed())
-                    total = len(unpushed_list)
-                    echo(f"To push: {total:,}")
-                    echo()
-                    if total == 0:
-                        echo("Nothing to push (all messages already in correct folders).")
-                        return
-                    echo(f"Would push {total:,} messages to their destination folders")
-                    return
-                else:
-                    total = min(total_count, limit) if limit else total_count
-                    echo(f"To push: up to {total:,} (checking per-folder status)")
-                    echo()
-            else:
-                # For single-folder mode, we can estimate from pushed_set
-                already_pushed_count = len(pushed_set)
-                echo(f"Already pushed to {single_folder}: {already_pushed_count:,}")
-                estimated_unpushed = max(0, total_count - already_pushed_count)
-                total = min(estimated_unpushed, limit) if limit else estimated_unpushed
-
-                echo(f"To push: ~{total:,} (estimated)")
-                echo()
-
-                if total == 0:
-                    echo("Nothing to push (all messages already pushed).")
-                    return
-
-                # For dry run, skip iteration (which loads each file)
-                if dry_run:
-                    echo(f"Would push ~{total:,} messages to {single_folder}")
-                    return
-
-            unpushed_iter = iter_unpushed()
         else:
-            # Legacy: use SQL storage (doesn't support preserve_folders)
+            # Legacy: use SQL storage (doesn't support preserve_folders or per-folder)
             if preserve_folders:
                 err("Folder preservation requires tree layout, not SQLite storage.")
                 err("Use: eml convert <layout>")
                 sys.exit(1)
+            folders_to_push = None  # Signal to use legacy mode
+
+        # Check if another push is already running (allow concurrent pull)
+        if has_cfg and not dry_run:
+            existing = read_sync_status(root)
+            if existing and existing.get("operation") == "push":
+                pid = existing.get("pid")
+                acct_name = existing.get("account", "?")
+                fldr = existing.get("folder", "?")
+                err(f"Another push is already running: {acct_name}/{fldr} [PID {pid}]")
+                err(f"Wait for it to finish or kill it with: kill {pid}")
+                sys.exit(1)
+
+        # Create IMAP client
+        if has_cfg and isinstance(acct, AccountConfig) and acct.host:
+            client = IMAPClient(acct.host, acct.port)
+        else:
+            client = get_imap_client(dst_type)
+
+        # Track which folders we've created
+        created_folders = set()
+
+        if not dry_run:
+            client.connect(dst_user, dst_password)
+
+        # Write push status file
+        if has_cfg and not dry_run:
+            folder_desc = "(all folders)" if preserve_folders else single_folder
+            write_sync_status("push", account, folder_desc, total_count, 0, root)
+            atexit.register(clear_sync_status, root)
+
+        # Start sync run
+        run_id = None
+        if has_cfg and not dry_run:
+            run_id = syncs_db.start_sync_run("push", account, folder_desc, total_count)
+
+        # Process folders
+        total_pushed = 0
+        total_skipped = 0
+        total_failed = 0
+        aborted = False
+
+        if folders_to_push is not None:
+            # New per-folder mode
+            for src_folder_name in folders_to_push:
+                if aborted:
+                    break
+
+                # Determine destination folder
+                if preserve_folders:
+                    dst_folder_name = map_folder(src_folder_name, dst_type)
+                else:
+                    dst_folder_name = single_folder
+
+                pushed, skipped, failed, folder_aborted = push_folder(
+                    src_folder=src_folder_name,
+                    dst_folder=dst_folder_name,
+                    layout=layout,
+                    syncs_db=syncs_db,
+                    client=client,
+                    account=account,
+                    dst_type=dst_type,
+                    root=root,
+                    has_cfg=has_cfg,
+                    dry_run=dry_run,
+                    limit=limit,
+                    allow_missing_dates=allow_missing_dates,
+                    max_size=max_size,
+                    delay=delay,
+                    max_errors=max_errors,
+                    verbose=verbose,
+                    checkpoint_interval=checkpoint_interval,
+                    console=console,
+                    created_folders=created_folders,
+                    run_id=run_id,
+                )
+
+                total_pushed += pushed
+                total_skipped += skipped
+                total_failed += failed
+                aborted = folder_aborted
+
+                # Update sync run periodically
+                if syncs_db and run_id:
+                    syncs_db.update_sync_run(run_id, fetched=total_pushed, skipped=total_skipped, failed=total_failed)
+        else:
+            # Legacy SQL storage mode
             msgs_path = get_msgs_db_path()
             storage = MessageStorage(msgs_path)
             storage.connect()
@@ -261,251 +535,77 @@ def push(
 
             if not unpushed:
                 echo("Nothing to push.")
+                storage.disconnect()
                 return
 
-            unpushed_iter = iter(unpushed)
-            total = len(unpushed)
-
-        # Create IMAP client
-        if has_cfg and isinstance(acct, AccountConfig) and acct.host:
-            client = IMAPClient(acct.host, acct.port)
-        else:
-            client = get_imap_client(dst_type)
-
-        # Track which folders we've created (to avoid repeated create_folder calls)
-        created_folders = set()
-
-        if not dry_run:
-            client.connect(dst_user, dst_password)
-            # For single-folder mode, create the folder upfront
-            if not preserve_folders and hasattr(client, 'create_folder'):
-                client.create_folder(single_folder)
-                created_folders.add(single_folder)
-
-        pushed = 0
-        failed = 0
-        skipped = 0
-        consecutive_errors = 0
-        aborted = False
-        errors = []
-        max_size_bytes = max_size * 1024 * 1024
-
-        # Check if another push is already running (allow concurrent pull)
-        if has_cfg and not dry_run:
-            existing = read_sync_status(root)
-            if existing and existing.get("operation") == "push":
-                pid = existing.get("pid")
-                acct_name = existing.get("account", "?")
-                fldr = existing.get("folder", "?")
-                err(f"Another push is already running: {acct_name}/{fldr} [PID {pid}]")
-                err(f"Wait for it to finish or kill it with: kill {pid}")
-                sys.exit(1)
-
-        # Write push status file (for `eml status` to read)
-        if has_cfg and not dry_run:
-            folder_desc = "(preserving folders)" if preserve_folders else single_folder
-            write_sync_status("push", account, folder_desc, total, 0, root)
-            atexit.register(clear_sync_status, root)
-
-        # Start sync run in syncs.db (for dashboard history)
-        run_id = None
-        if has_cfg and not dry_run:
-            # syncs_db already initialized above for pushed tracking
-            run_id = syncs_db.start_sync_run("push", account, folder_desc, total)
-
-        def print_result(status: str, subj: str, detail: str | None = None):
-            """Print a result line (scrollable) above the progress bar."""
-            if status == "ok":
-                console.print(f"  [green]✓[/] {subj}")
-            elif status == "dry":
-                console.print(f"  [dim]○ {subj}[/]")
-            elif status == "skip":
-                msg = f"  [yellow]⊘[/] {subj}"
-                if detail:
-                    msg += f" [dim yellow]({detail})[/]"
-                console.print(msg)
-            else:
-                msg = f"  [red]✗[/] {subj}"
-                if verbose and detail:
-                    msg += f" [dim red]: {detail[:60]}[/]"
-                console.print(msg)
-
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[bold blue]Pushing"),
-            BarColumn(),
-            TaskProgressColumn(),
-            TextColumn("{task.completed}/{task.total}"),
-            TimeElapsedColumn(),
-            TextColumn("ETA"),
-            TimeRemainingColumn(),
-            console=console,
-        ) as progress:
-            task = progress.add_task("push", total=total)
-
-            for msg_idx, msg in enumerate(unpushed_iter):
-                subj = (msg.subject or "(no subject)")[:60]
-                msg_size = len(msg.raw)
-
-                # Skip oversized messages
-                if msg_size > max_size_bytes:
-                    size_mb = msg_size / 1024 / 1024
-                    skipped += 1
-                    if syncs_db and run_id:
-                        syncs_db.record_message(
-                            run_id, msg_idx, "skipped",
-                            error=f"Size {size_mb:.1f}MB > {max_size}MB",
-                            message_id=msg.message_id,
-                        )
-                    if verbose:
-                        print_result("skip", subj, f"{size_mb:.1f}MB > {max_size}MB")
-                    progress.advance(task)
-                    continue
-
-                # Check for missing date (would cause email to get current timestamp)
-                if msg.date is None and not allow_missing_dates:
-                    failed += 1
-                    consecutive_errors += 1
-                    path_info = f" ({msg.path})" if hasattr(msg, 'path') and msg.path else ""
-                    err_msg = f"No parseable date in headers{path_info}. Use -A/--allow-missing-dates to push anyway."
-                    errors.append((msg, err_msg))
-                    if syncs_db and run_id:
-                        syncs_db.record_message(
-                            run_id, msg_idx, "failed",
-                            error="No parseable date",
-                            message_id=msg.message_id,
-                        )
-                    if verbose:
-                        print_result("fail", subj, "no date")
-                    progress.advance(task)
-                    continue
-
-                # Determine destination folder
-                if preserve_folders:
-                    actual_dst = map_folder(msg.folder, dst_type)
-                else:
-                    actual_dst = single_folder
-
-                if dry_run:
-                    if verbose:
-                        print_result("dry", subj)
-                    pushed += 1
-                else:
-                    try:
-                        # Create folder if we haven't already
-                        if actual_dst not in created_folders and hasattr(client, 'create_folder'):
-                            client.create_folder(actual_dst)
-                            created_folders.add(actual_dst)
-
-                        # Quote folder name for IMAP (handles spaces/special chars)
-                        quoted_dst = quote_folder(actual_dst)
-                        success = client.conn.append(
-                            quoted_dst,
-                            None,
-                            imaplib.Time2Internaldate(msg.date.timestamp()) if msg.date else None,
-                            msg.raw,
-                        )
-                        if success[0] == "OK":
-                            if has_cfg:
-                                syncs_db.mark_pushed(msg.message_id, account, actual_dst)
-                                # Log for "Last 10 uploaded" feature
-                                log_pushed_message(account, msg.message_id, str(msg.path) if hasattr(msg, 'path') else None, msg.subject, root)
-                            else:
-                                storage.mark_pushed(msg.message_id, dst_type, dst_user, actual_dst)
-                            pushed += 1
-                            consecutive_errors = 0
-                            if syncs_db and run_id:
-                                # Store relative path for index.db lookup compatibility
-                                rel_path = None
-                                if hasattr(msg, 'path') and msg.path:
-                                    try:
-                                        rel_path = str(msg.path.relative_to(root))
-                                    except ValueError:
-                                        rel_path = str(msg.path)
-                                syncs_db.record_message(
-                                    run_id, msg_idx, "pushed",
-                                    path=rel_path,
-                                    message_id=msg.message_id,
-                                )
-                            if verbose:
-                                print_result("ok", subj)
-                        else:
-                            failed += 1
-                            consecutive_errors += 1
-                            err_msg = f"IMAP returned: {success}"
-                            errors.append((msg, err_msg))
-                            if syncs_db and run_id:
-                                syncs_db.record_message(
-                                    run_id, msg_idx, "failed",
-                                    error=err_msg,
-                                    message_id=msg.message_id,
-                                )
-                            if verbose:
-                                print_result("fail", subj, err_msg)
-                    except Exception as e:
-                        failed += 1
-                        consecutive_errors += 1
-                        errors.append((msg, str(e)))
-                        if syncs_db and run_id:
-                            syncs_db.record_message(
-                                run_id, msg_idx, "failed",
-                                error=str(e),
-                                message_id=msg.message_id,
+            # Legacy single-progress mode (keeping existing behavior)
+            max_size_bytes = max_size * 1024 * 1024
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[bold blue]Pushing"),
+                BarColumn(),
+                TaskProgressColumn(),
+                TextColumn("{task.completed}/{task.total}"),
+                TimeElapsedColumn(),
+                TextColumn("ETA"),
+                TimeRemainingColumn(),
+                console=console,
+            ) as progress:
+                task = progress.add_task("push", total=len(unpushed))
+                for msg in unpushed:
+                    if len(msg.raw) > max_size_bytes:
+                        total_skipped += 1
+                        progress.advance(task)
+                        continue
+                    if msg.date is None and not allow_missing_dates:
+                        total_failed += 1
+                        progress.advance(task)
+                        continue
+                    if not dry_run:
+                        try:
+                            quoted_dst = quote_folder(single_folder)
+                            success = client.conn.append(
+                                quoted_dst,
+                                None,
+                                imaplib.Time2Internaldate(msg.date.timestamp()) if msg.date else None,
+                                msg.raw,
                             )
-                        if verbose:
-                            print_result("fail", subj, str(e))
+                            if success[0] == "OK":
+                                storage.mark_pushed(msg.message_id, dst_type, dst_user, single_folder)
+                                total_pushed += 1
+                            else:
+                                total_failed += 1
+                        except Exception:
+                            total_failed += 1
+                    else:
+                        total_pushed += 1
+                    progress.advance(task)
+                    if delay > 0 and not dry_run:
+                        time.sleep(delay)
 
-                progress.advance(task)
-
-                # Update sync status for real-time progress
-                if has_cfg and not dry_run:
-                    update_sync_progress(
-                        completed=pushed + failed + skipped,
-                        skipped=skipped,
-                        failed=failed,
-                        current_subject=subj,
-                        root=root,
-                    )
-                    # Update syncs.db periodically (every 10 messages)
-                    if syncs_db and run_id and (pushed + failed + skipped) % 10 == 0:
-                        syncs_db.update_sync_run(run_id, fetched=pushed, skipped=skipped, failed=failed)
-
-                # Delay between requests (for rate limiting)
-                if delay > 0 and not dry_run:
-                    time.sleep(delay)
-
-                # Abort after too many consecutive errors
-                if consecutive_errors >= max_errors:
-                    console.print(f"\n[bold red]Aborting: {consecutive_errors} consecutive errors[/]")
-                    aborted = True
-                    break
+            storage.disconnect()
 
         # Final summary
-        echo()
+        echo("=== Summary ===")
         if dry_run:
-            echo(f"Would push: {pushed}")
-            if skipped:
-                echo(style(f"Would skip: {skipped} (over {max_size}MB)", fg="yellow"))
+            echo(f"Would push: {total_pushed:,}")
+            if total_skipped:
+                echo(style(f"Would skip: {total_skipped:,} (over {max_size}MB)", fg="yellow"))
         else:
-            echo(f"Pushed: {pushed}")
-            if skipped:
-                echo(style(f"Skipped: {skipped} (over {max_size}MB)", fg="yellow"))
-            if failed:
-                echo(style(f"Failed: {failed}", fg="red"))
-                if not verbose and errors:
-                    echo("\nErrors:")
-                    for msg, error in errors[:5]:
-                        subj = (msg.subject or "(no subject)")[:40]
-                        echo(f"  {subj}: {error}")
+            echo(f"Pushed: {total_pushed:,}")
+            if total_skipped:
+                echo(style(f"Skipped: {total_skipped:,}", fg="yellow"))
+            if total_failed:
+                echo(style(f"Failed: {total_failed:,}", fg="red"))
 
-        # Clear push status file (we're done)
+        # Clear push status file
         if has_cfg and not dry_run:
             clear_sync_status(root)
 
-        # Complete sync run in syncs.db
+        # Complete sync run
         if syncs_db and run_id:
-            syncs_db.update_sync_run(run_id, fetched=pushed, skipped=skipped, failed=failed)
-            run_status = "aborted" if aborted else ("completed" if failed == 0 else "completed")
+            syncs_db.update_sync_run(run_id, fetched=total_pushed, skipped=total_skipped, failed=total_failed)
+            run_status = "aborted" if aborted else "completed"
             syncs_db.end_sync_run(run_id, run_status)
 
         # Cleanup
@@ -513,8 +613,6 @@ def push(
             syncs_db.disconnect()
         if has_cfg and layout and hasattr(layout, 'disconnect'):
             layout.disconnect()
-        elif not has_cfg and storage:
-            storage.disconnect()
 
     except Exception as e:
         err(f"Error: {e}")
