@@ -261,6 +261,14 @@ class FileIndex:
         )
         return {row["message_id"] for row in cur}
 
+    def get_message_ids_for_folder(self, folder: str) -> dict[str, str]:
+        """Get message_id -> path mapping for a folder."""
+        cur = self.conn.execute(
+            "SELECT message_id, path FROM files WHERE message_id IS NOT NULL AND path LIKE ?",
+            (f"{folder}/%",)
+        )
+        return {row["message_id"]: row["path"] for row in cur}
+
     def all_content_hashes(self) -> set[str]:
         """Get all content hashes in the index."""
         cur = self.conn.execute("SELECT content_hash FROM files")

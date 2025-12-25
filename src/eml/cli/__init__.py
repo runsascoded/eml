@@ -26,6 +26,7 @@ from .parquet_cmds import export_uids, import_uids, uids_stats
 from .pull import pull
 from .push import push
 from .status import stats, status, web
+from .sync_uids import sync_uids
 
 
 # Main group with aliases
@@ -66,6 +67,7 @@ main.add_command(tags)
 main.add_command(uids)
 main.add_command(web)
 main.add_command(rebuild_index)
+main.add_command(sync_uids)
 main.add_command(export_uids)
 main.add_command(import_uids)
 main.add_command(uids_stats)
@@ -90,6 +92,7 @@ __all__ = [
     'rebuild_index',
     'stats',
     'status',
+    'sync_uids',
     'tags',
     'uids',
     'uids_stats',
