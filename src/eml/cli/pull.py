@@ -333,13 +333,19 @@ def pull(
             for i, uid in enumerate(uids):
                 uid_int = int(uid)
 
+                # In dry-run mode, skip actual IMAP fetches
+                if dry_run:
+                    fetched += 1
+                    progress.advance(task)
+                    continue
+
                 # Fetch headers first (lightweight)
                 try:
                     info = client.fetch_info(uid)
                 except Exception as e:
                     failed += 1
                     consecutive_errors += 1
-                    if has_cfg and not dry_run:
+                    if has_cfg:
                         failures[uid_int] = e
                         # Record failure in syncs.db for activity tracking
                         if syncs_db and sync_run_id:
@@ -375,13 +381,6 @@ def pull(
                     continue
 
                 subj = (info.subject or "(no subject)")[:60]
-
-                if dry_run:
-                    if verbose:
-                        print_result("dry", subj)
-                    fetched += 1
-                    progress.advance(task)
-                    continue
 
                 # Fetch full message
                 try:

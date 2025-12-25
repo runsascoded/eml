@@ -16,6 +16,14 @@ ZOHO_IMAP_HOST = "imap.zoho.com"
 ZOHO_IMAP_PORT = 993
 
 
+def quote_folder(folder: str) -> str:
+    """Quote folder name for IMAP if it contains special characters."""
+    if ' ' in folder or '"' in folder or '\\' in folder:
+        escaped = folder.replace('\\', '\\\\').replace('"', '\\"')
+        return f'"{escaped}"'
+    return folder
+
+
 @dataclass
 class EmailInfo:
     """Lightweight email metadata for listing/filtering."""
@@ -422,5 +430,5 @@ class ZohoClient(IMAPClient):
 
     def create_folder(self, folder: str) -> bool:
         """Create a folder if it doesn't exist."""
-        typ, data = self.conn.create(folder)
+        typ, data = self.conn.create(quote_folder(folder))
         return typ == "OK" or b"ALREADYEXISTS" in (data[0] if data else b"")
