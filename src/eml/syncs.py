@@ -144,6 +144,18 @@ class SyncsDB:
 
             CREATE INDEX IF NOT EXISTS idx_sync_run_messages_result
                 ON sync_run_messages(run_id, result);
+
+            -- Canonical tracking of pushed Message-IDs (replaces pushed/*.txt)
+            CREATE TABLE IF NOT EXISTS pushed_ids (
+                message_id TEXT NOT NULL,
+                dest_account TEXT NOT NULL,
+                dest_folder TEXT NOT NULL,
+                pushed_at TEXT NOT NULL,
+                PRIMARY KEY (message_id, dest_account, dest_folder)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_pushed_ids_account_folder
+                ON pushed_ids(dest_account, dest_folder);
         """)
         self.conn.commit()
 
@@ -407,8 +419,12 @@ class SyncsDB:
         conditions = ["run_id = ?"]
         params: list = [run_id]
         if result:
-            conditions.append("result = ?")
-            params.append(result)
+            # 'fetched' includes 'pushed' (for unified pull/push filtering)
+            if result == "fetched":
+                conditions.append("result IN ('fetched', 'pushed')")
+            else:
+                conditions.append("result = ?")
+                params.append(result)
 
         where = f"WHERE {' AND '.join(conditions)}"
         params.extend([limit, offset])
@@ -451,8 +467,12 @@ class SyncsDB:
         conditions = ["run_id = ?"]
         params: list = [run_id]
         if result:
-            conditions.append("result = ?")
-            params.append(result)
+            # 'fetched' includes 'pushed' (for unified pull/push filtering)
+            if result == "fetched":
+                conditions.append("result IN ('fetched', 'pushed')")
+            else:
+                conditions.append("result = ?")
+                params.append(result)
 
         where = f"WHERE {' AND '.join(conditions)}"
 
@@ -466,10 +486,11 @@ class SyncsDB:
         account: str | None = None,
         folder: str | None = None,
         limit_hours: int = 24,
-    ) -> list[tuple[str, int, int, int]]:
-        """Get activity counts grouped by hour, split by new vs deduped vs failed.
+    ) -> list[dict]:
+        """Get activity counts grouped by hour, split by operation type.
 
-        Aggregates sync_runs data (not per-message) into hourly buckets.
+        Aggregates sync_runs data (not per-message) into hourly buckets,
+        separating pull vs push operations.
 
         Args:
             account: Optional account filter
@@ -477,7 +498,7 @@ class SyncsDB:
             limit_hours: How many hours back to include
 
         Returns:
-            List of (hour_str, new_count, deduped_count, failed_count) tuples
+            List of dicts with hour and counts split by operation type
         """
         cutoff = (datetime.now() - timedelta(hours=limit_hours)).isoformat()
 
@@ -495,16 +516,28 @@ class SyncsDB:
         cur = self.conn.execute(f"""
             SELECT
                 strftime('%Y-%m-%d %H:00', started_at) as hour,
-                SUM(fetched) as new_count,
-                SUM(skipped) as deduped_count,
-                SUM(failed) as failed_count
+                SUM(CASE WHEN operation = 'pull' THEN fetched ELSE 0 END) as pulled,
+                SUM(CASE WHEN operation = 'push' THEN fetched ELSE 0 END) as pushed,
+                SUM(CASE WHEN operation = 'pull' THEN skipped ELSE 0 END) as pull_skipped,
+                SUM(CASE WHEN operation = 'push' THEN skipped ELSE 0 END) as push_skipped,
+                SUM(failed) as failed
             FROM sync_runs
             {where}
             GROUP BY hour
             ORDER BY hour DESC
         """, params)
 
-        return [(row["hour"], row["new_count"] or 0, row["deduped_count"] or 0, row["failed_count"] or 0) for row in cur]
+        return [
+            {
+                "hour": row["hour"],
+                "pulled": row["pulled"] or 0,
+                "pushed": row["pushed"] or 0,
+                "pull_skipped": row["pull_skipped"] or 0,
+                "push_skipped": row["push_skipped"] or 0,
+                "failed": row["failed"] or 0,
+            }
+            for row in cur
+        ]
 
     def get_recent_messages(
         self,
@@ -633,6 +666,173 @@ class SyncsDB:
                 ORDER BY cnt DESC
             """)
         return [(row["account"], row["folder"], row["cnt"]) for row in cur]
+
+    # -------------------------------------------------------------------------
+    # Pushed IDs - canonical tracking of what's been pushed where
+    # -------------------------------------------------------------------------
+
+    def mark_pushed(
+        self,
+        message_id: str,
+        dest_account: str,
+        dest_folder: str,
+    ) -> None:
+        """Mark a message as pushed to a destination.
+
+        Args:
+            message_id: Email Message-ID header
+            dest_account: Destination account name
+            dest_folder: Destination folder name
+        """
+        now = datetime.now().isoformat()
+        self.conn.execute("""
+            INSERT OR REPLACE INTO pushed_ids (message_id, dest_account, dest_folder, pushed_at)
+            VALUES (?, ?, ?, ?)
+        """, (message_id, dest_account, dest_folder, now))
+        self.conn.commit()
+
+    def is_pushed(
+        self,
+        message_id: str,
+        dest_account: str,
+        dest_folder: str | None = None,
+    ) -> bool:
+        """Check if a message has been pushed to a destination.
+
+        Args:
+            message_id: Email Message-ID header
+            dest_account: Destination account name
+            dest_folder: Optional folder filter (if None, checks any folder)
+
+        Returns:
+            True if message has been pushed
+        """
+        if dest_folder:
+            cur = self.conn.execute("""
+                SELECT 1 FROM pushed_ids
+                WHERE message_id = ? AND dest_account = ? AND dest_folder = ?
+            """, (message_id, dest_account, dest_folder))
+        else:
+            cur = self.conn.execute("""
+                SELECT 1 FROM pushed_ids
+                WHERE message_id = ? AND dest_account = ?
+            """, (message_id, dest_account))
+        return cur.fetchone() is not None
+
+    def get_pushed_ids(
+        self,
+        dest_account: str,
+        dest_folder: str | None = None,
+    ) -> set[str]:
+        """Get all pushed Message-IDs for a destination.
+
+        Args:
+            dest_account: Destination account name
+            dest_folder: Optional folder filter
+
+        Returns:
+            Set of Message-IDs
+        """
+        if dest_folder:
+            cur = self.conn.execute("""
+                SELECT message_id FROM pushed_ids
+                WHERE dest_account = ? AND dest_folder = ?
+            """, (dest_account, dest_folder))
+        else:
+            cur = self.conn.execute("""
+                SELECT message_id FROM pushed_ids
+                WHERE dest_account = ?
+            """, (dest_account,))
+        return {row["message_id"] for row in cur}
+
+    def count_pushed(
+        self,
+        dest_account: str,
+        dest_folder: str | None = None,
+    ) -> int:
+        """Count pushed messages for a destination.
+
+        Args:
+            dest_account: Destination account name
+            dest_folder: Optional folder filter
+
+        Returns:
+            Count of pushed messages
+        """
+        if dest_folder:
+            cur = self.conn.execute("""
+                SELECT COUNT(*) FROM pushed_ids
+                WHERE dest_account = ? AND dest_folder = ?
+            """, (dest_account, dest_folder))
+        else:
+            cur = self.conn.execute("""
+                SELECT COUNT(*) FROM pushed_ids
+                WHERE dest_account = ?
+            """, (dest_account,))
+        return cur.fetchone()[0]
+
+    def clear_pushed(
+        self,
+        dest_account: str,
+        dest_folder: str | None = None,
+    ) -> int:
+        """Clear pushed tracking for a destination.
+
+        Args:
+            dest_account: Destination account name
+            dest_folder: Optional folder filter (if None, clears all folders)
+
+        Returns:
+            Number of records deleted
+        """
+        if dest_folder:
+            cur = self.conn.execute("""
+                DELETE FROM pushed_ids
+                WHERE dest_account = ? AND dest_folder = ?
+            """, (dest_account, dest_folder))
+        else:
+            cur = self.conn.execute("""
+                DELETE FROM pushed_ids
+                WHERE dest_account = ?
+            """, (dest_account,))
+        self.conn.commit()
+        return cur.rowcount
+
+    def migrate_pushed_txt(self, root: Path) -> dict[str, int]:
+        """Migrate pushed/*.txt files to database.
+
+        Args:
+            root: Project root directory
+
+        Returns:
+            Dict of {account: count} for migrated entries
+        """
+        pushed_dir = root / ".eml" / "pushed"
+        if not pushed_dir.exists():
+            return {}
+
+        migrated = {}
+        for txt_file in pushed_dir.glob("*.txt"):
+            account = txt_file.stem  # e.g., "g" from "g.txt"
+            count = 0
+            with open(txt_file) as f:
+                for line in f:
+                    message_id = line.strip()
+                    if message_id:
+                        # Use INBOX as default folder for legacy data
+                        self.conn.execute("""
+                            INSERT OR IGNORE INTO pushed_ids
+                                (message_id, dest_account, dest_folder, pushed_at)
+                            VALUES (?, ?, 'INBOX', datetime('now'))
+                        """, (message_id, account))
+                        count += 1
+            self.conn.commit()
+            migrated[account] = count
+
+            # Rename txt file to .migrated
+            txt_file.rename(txt_file.with_suffix(".txt.migrated"))
+
+        return migrated
 
 
 def get_syncs_db(root: Path | None = None) -> SyncsDB:

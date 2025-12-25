@@ -23,7 +23,6 @@ def is_valid_layout(layout: str) -> bool:
 EML_DIR = ".eml"
 CONFIG_FILE = "config.yaml"
 SYNC_STATE_DIR = "sync-state"
-PUSHED_DIR = "pushed"
 
 
 @dataclass
@@ -215,66 +214,6 @@ def set_folder_sync_state(
     state = load_sync_state(account, root)
     state[folder] = FolderSyncState(uidvalidity=uidvalidity, last_uid=last_uid)
     save_sync_state(account, state, root)
-
-
-# --- Push State ---
-
-
-def get_pushed_path(account: str, root: Path | None = None) -> Path:
-    """Get path to pushed manifest for an account."""
-    root = root or get_eml_root()
-    safe_name = account.replace("/", "_")
-    return root / EML_DIR / PUSHED_DIR / f"{safe_name}.txt"
-
-
-def load_pushed(account: str, root: Path | None = None) -> set[str]:
-    """Load set of Message-IDs that have been pushed to account."""
-    path = get_pushed_path(account, root)
-    if not path.exists():
-        return set()
-
-    message_ids = set()
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                message_ids.add(line)
-    return message_ids
-
-
-def save_pushed(
-    account: str,
-    message_ids: set[str],
-    root: Path | None = None,
-) -> None:
-    """Save pushed manifest for an account (sorted for stable diffs)."""
-    path = get_pushed_path(account, root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(path, "w") as f:
-        for msg_id in sorted(message_ids):
-            f.write(f"{msg_id}\n")
-
-
-def mark_pushed(
-    account: str,
-    message_id: str,
-    root: Path | None = None,
-) -> None:
-    """Mark a single message as pushed to account."""
-    pushed = load_pushed(account, root)
-    pushed.add(message_id)
-    save_pushed(account, pushed, root)
-
-
-def is_pushed(
-    account: str,
-    message_id: str,
-    root: Path | None = None,
-) -> bool:
-    """Check if a message has been pushed to account."""
-    pushed = load_pushed(account, root)
-    return message_id in pushed
 
 
 # --- Failure Tracking ---
