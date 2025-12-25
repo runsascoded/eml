@@ -3,6 +3,7 @@
 .histogram {
   .bar-legend {
     display: flex;
+    flex-wrap: wrap;
     gap: $spacing-md;
     margin-bottom: $spacing-sm;
     font-size: $font-size-xs;
@@ -19,12 +20,20 @@
     height: 12px;
     border-radius: 2px;
 
-    &.new {
+    &.pulled {
       background: var(--accent);
     }
 
-    &.deduped {
+    &.pushed {
+      background: #22c55e; // green
+    }
+
+    &.pull-skipped {
       background: var(--accent-secondary);
+    }
+
+    &.push-skipped {
+      background: #86efac; // light green
     }
 
     &.failed {
@@ -68,12 +77,20 @@
   height: 18px;
 }
 
-.bar-new {
+.bar-pulled {
   background: var(--accent);
 }
 
-.bar-deduped {
+.bar-pushed {
+  background: #22c55e; // green
+}
+
+.bar-pull-skipped {
   background: var(--accent-secondary);
+}
+
+.bar-push-skipped {
+  background: #86efac; // light green
 }
 
 .bar-failed {

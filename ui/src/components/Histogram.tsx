@@ -11,20 +11,43 @@ export function Histogram({ data }: Props) {
     return <div className="histogram">Loading...</div>
   }
 
-  const maxCount = Math.max(...data.data.map((d) => d.new + d.deduped + (d.failed || 0)), 1)
-  const hasFailures = data.data.some((d) => (d.failed || 0) > 0)
+  const maxCount = Math.max(
+    ...data.data.map((d) => d.pulled + d.pushed + d.pull_skipped + d.push_skipped + d.failed),
+    1
+  )
+  const hasPulled = data.data.some((d) => d.pulled > 0)
+  const hasPushed = data.data.some((d) => d.pushed > 0)
+  const hasPullSkipped = data.data.some((d) => d.pull_skipped > 0)
+  const hasPushSkipped = data.data.some((d) => d.push_skipped > 0)
+  const hasFailures = data.data.some((d) => d.failed > 0)
 
   return (
     <div className="histogram">
       <div className="bar-legend">
-        <div className="legend-item">
-          <div className="legend-color new" />
-          New
-        </div>
-        <div className="legend-item">
-          <div className="legend-color deduped" />
-          Deduped
-        </div>
+        {hasPulled && (
+          <div className="legend-item">
+            <div className="legend-color pulled" />
+            Pulled
+          </div>
+        )}
+        {hasPushed && (
+          <div className="legend-item">
+            <div className="legend-color pushed" />
+            Pushed
+          </div>
+        )}
+        {hasPullSkipped && (
+          <div className="legend-item">
+            <div className="legend-color pull-skipped" />
+            Skipped (pull)
+          </div>
+        )}
+        {hasPushSkipped && (
+          <div className="legend-item">
+            <div className="legend-color push-skipped" />
+            Skipped (push)
+          </div>
+        )}
         {hasFailures && (
           <div className="legend-item">
             <div className="legend-color failed" />
@@ -34,39 +57,41 @@ export function Histogram({ data }: Props) {
       </div>
       <div className="bar-chart">
         {data.data.map((d) => {
-          const failed = d.failed || 0
-          const total = d.new + d.deduped + failed
-          const newPct = (d.new / maxCount) * 100
-          const dedupedPct = (d.deduped / maxCount) * 100
-          const failedPct = (failed / maxCount) * 100
-          const tooltipParts = [`${d.new.toLocaleString()} new`, `${d.deduped.toLocaleString()} deduped`]
-          if (failed > 0) {
-            tooltipParts.push(`${failed.toLocaleString()} failed`)
-          }
-          const tooltipText = tooltipParts.join(', ')
+          const total = d.pulled + d.pushed + d.pull_skipped + d.push_skipped + d.failed
+          const pulledPct = (d.pulled / maxCount) * 100
+          const pushedPct = (d.pushed / maxCount) * 100
+          const pullSkippedPct = (d.pull_skipped / maxCount) * 100
+          const pushSkippedPct = (d.push_skipped / maxCount) * 100
+          const failedPct = (d.failed / maxCount) * 100
+
+          const tooltipParts: string[] = []
+          if (d.pulled > 0) tooltipParts.push(`${d.pulled.toLocaleString()} pulled`)
+          if (d.pushed > 0) tooltipParts.push(`${d.pushed.toLocaleString()} pushed`)
+          if (d.pull_skipped > 0) tooltipParts.push(`${d.pull_skipped.toLocaleString()} skipped (pull)`)
+          if (d.push_skipped > 0) tooltipParts.push(`${d.push_skipped.toLocaleString()} skipped (push)`)
+          if (d.failed > 0) tooltipParts.push(`${d.failed.toLocaleString()} failed`)
+          const tooltipText = tooltipParts.join(', ') || 'No activity'
+
           return (
             <div key={d.hour} className="bar-row">
               <span className="bar-label">{d.hour}</span>
               <span className="bar-value">{total.toLocaleString()}</span>
               <Tooltip title={tooltipText} followCursor>
                 <div className="bar-container">
-                  {d.new > 0 && (
-                    <div
-                      className="bar bar-new"
-                      style={{ width: `${newPct}%` }}
-                    />
+                  {d.pulled > 0 && (
+                    <div className="bar bar-pulled" style={{ width: `${pulledPct}%` }} />
                   )}
-                  {d.deduped > 0 && (
-                    <div
-                      className="bar bar-deduped"
-                      style={{ width: `${dedupedPct}%` }}
-                    />
+                  {d.pushed > 0 && (
+                    <div className="bar bar-pushed" style={{ width: `${pushedPct}%` }} />
                   )}
-                  {failed > 0 && (
-                    <div
-                      className="bar bar-failed"
-                      style={{ width: `${failedPct}%` }}
-                    />
+                  {d.pull_skipped > 0 && (
+                    <div className="bar bar-pull-skipped" style={{ width: `${pullSkippedPct}%` }} />
+                  )}
+                  {d.push_skipped > 0 && (
+                    <div className="bar bar-push-skipped" style={{ width: `${pushSkippedPct}%` }} />
+                  )}
+                  {d.failed > 0 && (
+                    <div className="bar bar-failed" style={{ width: `${failedPct}%` }} />
                   )}
                 </div>
               </Tooltip>

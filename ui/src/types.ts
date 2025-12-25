@@ -43,8 +43,10 @@ export interface SyncStatus {
 
 export interface HistogramEntry {
   hour: string
-  new: number
-  deduped: number
+  pulled: number
+  pushed: number
+  pull_skipped: number
+  push_skipped: number
   failed: number
 }
 

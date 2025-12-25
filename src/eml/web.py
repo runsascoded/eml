@@ -275,13 +275,13 @@ def api_folder_stats(account: str = "y"):
 
 @app.get("/api/histogram")
 def api_histogram(account: str | None = None, folder: str | None = None, hours: int = 24):
-    """Get hourly activity histogram with new vs deduped vs failed breakdown."""
+    """Get hourly activity histogram with pull/push breakdown."""
     root = get_root()
     with get_syncs_db(root) as db:
         data = db.get_activity_by_hour(account=account, folder=folder, limit_hours=hours)
         return {
             "hours": hours,
-            "data": [{"hour": h, "new": new, "deduped": deduped, "failed": failed} for h, new, deduped, failed in data],
+            "data": data,  # Already in dict format from syncs.py
         }
 
 
@@ -305,7 +305,7 @@ def api_recent(limit: int = 20, account: str | None = None, folder: str | None =
                     path_to_index[path] = info
 
     # Map result to status for backwards compatibility
-    result_to_status = {"fetched": "new", "skipped": "skipped", "failed": "failed"}
+    result_to_status = {"fetched": "new", "pushed": "pushed", "skipped": "skipped", "failed": "failed"}
 
     return {
         "pulls": [
@@ -622,6 +622,37 @@ def api_folder_detail(account: str, folder: str, recent_limit: int = 50, runs_li
                     "failed": r.failed,
                 }
                 for r in runs
+            ],
+        }
+
+
+@app.get("/api/folder-messages/{folder:path}")
+def api_folder_messages(folder: str, limit: int = 50, offset: int = 0):
+    """Get paginated list of messages in a folder from index.db.
+
+    Unlike /api/folder/{account}/{folder} which shows recent sync activity,
+    this endpoint returns all indexed messages in the folder.
+    """
+    root = get_root()
+    with get_index_db(root) as db:
+        total = db.count_folder_messages(folder)
+        messages = db.get_folder_messages(folder, limit=limit, offset=offset)
+        return {
+            "folder": folder,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "messages": [
+                {
+                    "path": m.path,
+                    "message_id": m.message_id,
+                    "subject": m.subject,
+                    "date": m.date.isoformat() if m.date else None,
+                    "from_addr": m.from_addr,
+                    "to_addr": m.to_addr,
+                    "thread_slug": m.thread_slug,
+                }
+                for m in messages
             ],
         }
 
@@ -1212,18 +1243,27 @@ async def api_stream(request: Request):
         last_sync_hash = None
 
         while True:
-            if await request.is_disconnected():
-                break
+            # Check disconnection more aggressively
+            try:
+                if await request.is_disconnected():
+                    return
+            except Exception:
+                return
 
             root = get_root()
             events = []
 
-            # Check for new pulls by comparing max(synced_at) from sync_run_messages
+            # Check for new activity by comparing latest sync_run started_at and message count
             try:
                 with get_syncs_db(root) as db:
-                    cur = db.conn.execute("SELECT MAX(synced_at) as max_at FROM sync_run_messages")
+                    # Use sync_runs.started_at + message count as change detection
+                    cur = db.conn.execute("""
+                        SELECT MAX(started_at) as max_at, COUNT(*) as msg_cnt
+                        FROM sync_runs r
+                        LEFT JOIN sync_run_messages m ON r.id = m.run_id
+                    """)
                     row = cur.fetchone()
-                    current_max = row["max_at"] if row else None
+                    current_max = f"{row['max_at']}:{row['msg_cnt']}" if row else None
 
                     if current_max and current_max != last_pulled_at:
                         last_pulled_at = current_max
@@ -1257,7 +1297,7 @@ async def api_stream(request: Request):
 
             await asyncio.sleep(1)  # Poll every second
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(event_generator(), ping=15)  # Ping every 15s to detect dead connections
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1309,17 +1349,35 @@ def spa_catchall(path: str):
     return HTMLResponse(index_path.read_text())
 
 
-def main(host: str = "127.0.0.1", port: int = 8765, reload: bool = False):
+def main(host: str = "127.0.0.1", port: int = 8765, reload: bool = False, reload_delay: float = 0.5):
     """Run the web server."""
     ui_dist = Path(__file__).parent.parent.parent / "ui" / "dist"
     if not ui_dist.exists():
         print(f"Warning: UI not built. Run 'cd ui && pnpm build' first.")
     print(f"Starting EML web UI at http://{host}:{port}")
+
+    # Common options to prevent shutdown hangs
+    common_opts = {
+        "host": host,
+        "port": port,
+        "log_level": "warning",
+        "timeout_graceful_shutdown": 2,  # Force shutdown after 2s (prevents hang on Ctrl+C)
+    }
+
     if reload:
         # Use string import for reload to work properly
-        uvicorn.run("eml.web:app", host=host, port=port, log_level="warning", reload=True, reload_dirs=[str(Path(__file__).parent)])
+        # Note: reload mode can hang on Ctrl+C due to SSE connections.
+        # If this happens, use `kill -9` or try: uv add watchfiles
+        uvicorn.run(
+            "eml.web:app",
+            **common_opts,
+            reload=True,
+            reload_delay=reload_delay,
+            reload_dirs=[str(Path(__file__).parent)],
+            reload_includes=["*.py"],  # Only watch Python files
+        )
     else:
-        uvicorn.run(app, host=host, port=port, log_level="warning")
+        uvicorn.run(app, **common_opts)
 
 
 if __name__ == "__main__":
