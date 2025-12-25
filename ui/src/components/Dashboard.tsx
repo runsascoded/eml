@@ -25,9 +25,11 @@ export function Dashboard() {
       setAccount(folders[0].account)
     }
   }, [folders, account])
+  // When folder is null (All folders), don't filter by account to show all activity
+  const effectiveAccount = folder === null ? null : account
   const { status, refresh: refreshStatus } = useStatus(account, folder)
-  const { pulls, refresh: refreshRecent } = useRecent(account, folder)
-  const { data: histogramData } = useHistogram(account, folder)
+  const { pulls, refresh: refreshRecent } = useRecent(effectiveAccount, folder)
+  const { data: histogramData } = useHistogram(effectiveAccount, folder)
   const { sync, refresh: refreshSync } = useSyncStatus()
   const { runs } = useSyncRuns(5)
   const { data: folderStats } = useFolderStats(account)

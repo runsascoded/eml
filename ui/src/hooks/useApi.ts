@@ -43,9 +43,8 @@ export function useRecent(account: string | null, folder: string | null) {
   const [pulls, setPulls] = useState<PullActivity[]>([])
 
   const refresh = useCallback(async () => {
-    if (!account) return
     const params = new URLSearchParams()
-    params.set('account', account)
+    if (account) params.set('account', account)
     if (folder) params.set('folder', folder)
     const res = await fetch(`/api/recent?${params}`)
     const data = await res.json()
@@ -63,9 +62,8 @@ export function useHistogram(account: string | null, folder: string | null) {
   const [data, setData] = useState<HistogramData | null>(null)
 
   const refresh = useCallback(async () => {
-    if (!account) return
     const params = new URLSearchParams()
-    params.set('account', account)
+    if (account) params.set('account', account)
     if (folder) params.set('folder', folder)
     const res = await fetch(`/api/histogram?${params}`)
     const d = await res.json()
@@ -261,4 +259,42 @@ export function useFolderStats(account: string | null) {
   }, [refresh])
 
   return { data, refresh }
+}
+
+export interface FolderMessage {
+  path: string
+  message_id: string
+  subject: string | null
+  date: string | null
+  from_addr: string | null
+  to_addr: string | null
+  thread_slug: string | null
+}
+
+export interface FolderMessagesResponse {
+  folder: string
+  total: number
+  limit: number
+  offset: number
+  messages: FolderMessage[]
+}
+
+export function useFolderMessages(folder: string | null, limit = 50, offset = 0) {
+  const [data, setData] = useState<FolderMessagesResponse | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const refresh = useCallback(async () => {
+    if (!folder) return
+    setLoading(true)
+    const res = await fetch(`/api/folder-messages/${encodeURIComponent(folder)}?limit=${limit}&offset=${offset}`)
+    const d = await res.json()
+    setData(d)
+    setLoading(false)
+  }, [folder, limit, offset])
+
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  return { data, loading, refresh }
 }
