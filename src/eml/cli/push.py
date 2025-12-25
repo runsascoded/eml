@@ -290,15 +290,14 @@ def push(
         errors = []
         max_size_bytes = max_size * 1024 * 1024
 
-        # Check if another sync is already running in this worktree
+        # Check if another push is already running (allow concurrent pull)
         if has_cfg and not dry_run:
             existing = read_sync_status(root)
-            if existing:
+            if existing and existing.get("operation") == "push":
                 pid = existing.get("pid")
-                op = existing.get("operation", "sync")
                 acct_name = existing.get("account", "?")
                 fldr = existing.get("folder", "?")
-                err(f"Another {op} is already running: {acct_name}/{fldr} [PID {pid}]")
+                err(f"Another push is already running: {acct_name}/{fldr} [PID {pid}]")
                 err(f"Wait for it to finish or kill it with: kill {pid}")
                 sys.exit(1)
 
