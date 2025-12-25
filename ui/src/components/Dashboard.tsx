@@ -57,6 +57,26 @@ export function Dashboard() {
 
   useSSE(handleStatusUpdate, handleRecentUpdate, handleSyncUpdate)
 
+  // Update page title with sync status
+  useEffect(() => {
+    if (sync?.running && sync.operation) {
+      const icon = sync.operation === 'push' ? '⬆️' : '⬇️'
+      const pct = sync.total && sync.completed !== undefined
+        ? `${Math.round((sync.completed / sync.total) * 100)}%`
+        : ''
+      const progress = sync.total && sync.completed !== undefined
+        ? `${sync.completed.toLocaleString()}/${sync.total.toLocaleString()}`
+        : ''
+      const folder = sync.folder || ''
+      const account = sync.account || ''
+      document.title = `${icon} ${folder} ${pct} ${progress} ${account}`.replace(/\s+/g, ' ').trim()
+    } else {
+      document.title = 'EML Admin'
+    }
+    // Restore on unmount
+    return () => { document.title = 'EML Admin' }
+  }, [sync?.running, sync?.operation, sync?.completed, sync?.total, sync?.folder, sync?.account])
+
   return (
     <>
       <div className="header-row">
