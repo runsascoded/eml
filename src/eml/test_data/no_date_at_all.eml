@@ -1,0 +1,7 @@
+Message-ID: <test-no-date-at-all-001@example.com>
+From: sender@example.com
+To: recipient@example.com
+Subject: Email with no date information
+
+This email has no Date header and no Received header.
+Should error by default.

@@ -19,6 +19,7 @@ class StoredMessage:
     subject: str = ""
     source_uid: str | None = None
     tags: list[str] = field(default_factory=list)
+    path: Path | None = None  # File path for tree layouts
 
 
 @runtime_checkable

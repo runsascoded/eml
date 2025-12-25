@@ -162,11 +162,12 @@ class TreeLayout:
             message_id=message_id,
             raw=raw,
             folder=folder,
-            date=self._parse_date(msg),
+            date=self._parse_date(msg, path),
             from_addr=msg.get("From", ""),
             to_addr=msg.get("To", ""),
             cc_addr=msg.get("Cc", ""),
             subject=msg.get("Subject", ""),
+            path=path,
         )
 
     def _extract_folder(self, rel_path: Path) -> str:
@@ -196,19 +197,47 @@ class TreeLayout:
 
         return "/".join(folder_parts) if folder_parts else "INBOX"
 
-    def _parse_date(self, msg: Message) -> datetime | None:
-        """Parse Date header into datetime."""
+    def _parse_date(self, msg: Message, path: Path | None = None) -> datetime | None:
+        """Parse Date header into datetime, with fallbacks.
+
+        Tries in order:
+        1. Date header
+        2. First Received header (date after semicolon)
+        3. File modification time (if path provided)
+        """
+        # Try Date header first
         date_str = msg.get("Date", "")
-        if not date_str:
-            return None
-        try:
-            parsed = email.utils.parsedate_to_datetime(date_str)
-            # Ensure timezone-aware
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return parsed
-        except Exception:
-            return None
+        if date_str:
+            try:
+                parsed = email.utils.parsedate_to_datetime(date_str)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed
+            except Exception:
+                pass
+
+        # Fallback: extract date from Received header
+        # Format: "Received: from ... ; Thu, 3 Jun 2021 19:55:17 +0000"
+        received = msg.get("Received", "")
+        if received and ";" in received:
+            date_part = received.split(";", 1)[1].strip()
+            try:
+                parsed = email.utils.parsedate_to_datetime(date_part)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed
+            except Exception:
+                pass
+
+        # Last resort: file modification time
+        if path and path.exists():
+            try:
+                mtime = path.stat().st_mtime
+                return datetime.fromtimestamp(mtime, tz=timezone.utc)
+            except Exception:
+                pass
+
+        return None
 
     def iter_messages(
         self,
@@ -318,7 +347,7 @@ class TreeLayout:
         # Count all .eml files (excluding .eml directory)
         count = 0
         for eml_path in self._root.rglob("*.eml"):
-            if ".eml" not in eml_path.parts[:-1]:
+            if eml_path.is_file() and ".eml" not in eml_path.parts[:-1]:
                 count += 1
         return count
 

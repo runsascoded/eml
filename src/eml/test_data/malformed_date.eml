@@ -1,0 +1,8 @@
+Message-ID: <test-malformed-001@example.com>
+Date: not a valid date format
+Received: from mail.example.com by inbox.example.com with SMTP; Fri, 4 Jun 2021 10:30:00 +0000
+From: sender@example.com
+To: recipient@example.com
+Subject: Email with malformed Date header
+
+The Date header is invalid, but Received header has valid timestamp.

@@ -1,0 +1,7 @@
+Message-ID: <test-normal-001@example.com>
+Date: Thu, 3 Jun 2021 15:20:33 -0400
+From: sender@example.com
+To: recipient@example.com
+Subject: Normal email with Date header
+
+This is a normal email with a standard Date header.
