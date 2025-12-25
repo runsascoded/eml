@@ -119,25 +119,25 @@ def push_folder(
             yield msg
             count += 1
 
-    # Count unpushed
-    if dry_run:
-        unpushed_list = list(iter_unpushed_folder())
-        total = len(unpushed_list)
-        unpushed_iter = iter(unpushed_list)
-    else:
-        # Estimate for progress bar; actual count may differ
-        already_pushed = len(pushed_set)
-        total = max(0, folder_count - already_pushed)
-        if limit:
-            total = min(total, limit)
-        unpushed_iter = iter_unpushed_folder()
+    # Estimate unpushed count (don't enumerate - that reads every file)
+    already_pushed = len(pushed_set)
+    total = max(0, folder_count - already_pushed)
+    if limit:
+        total = min(total, limit)
 
-    echo(f"  To push: {total:,}" + (" (estimated)" if not dry_run else ""))
+    echo(f"  To push: {total:,} (estimated)")
 
     if total == 0:
         echo(f"  Nothing to push")
         return 0, 0, 0, False
 
+    # For dry run, just return the estimate - don't iterate through files
+    if dry_run:
+        echo(f"  → would push {total:,}")
+        echo()
+        return total, 0, 0, False
+
+    unpushed_iter = iter_unpushed_folder()
     max_size_bytes = max_size * 1024 * 1024
     pushed = 0
     failed = 0

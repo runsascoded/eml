@@ -345,10 +345,32 @@ class TreeLayout:
         return None
 
     def count(self, folder: str | None = None) -> int:
-        """Count messages, optionally filtered by folder."""
+        """Count messages, optionally filtered by folder.
+
+        Uses index.db for fast counts when available.
+        """
+        # Try index.db first (much faster)
+        index_path = self._root / ".eml" / "index.db"
+        if index_path.exists():
+            try:
+                conn = sqlite3.connect(index_path)
+                if folder:
+                    # Folder is first component of path, match with LIKE 'folder/%'
+                    cur = conn.execute(
+                        "SELECT COUNT(*) FROM files WHERE path LIKE ?",
+                        (f"{folder}/%",)
+                    )
+                else:
+                    cur = conn.execute("SELECT COUNT(*) FROM files")
+                result = cur.fetchone()[0]
+                conn.close()
+                return result
+            except Exception:
+                pass  # Fall back to scanning
+
+        # Fall back to scanning
         if folder:
             return sum(1 for _ in self.iter_messages(folder=folder))
-        # Count all .eml files (excluding .eml directory)
         count = 0
         for eml_path in self._root.rglob("*.eml"):
             if eml_path.is_file() and ".eml" not in eml_path.parts[:-1]:
@@ -366,12 +388,22 @@ class TreeLayout:
         Uses index.db if available, otherwise scans directory structure.
         Returns folders sorted alphabetically.
         """
-        # Try index.db first (faster)
+        # Try index.db first (faster) - extract folder from first path component
         index_path = self._root / ".eml" / "index.db"
         if index_path.exists():
             try:
                 conn = sqlite3.connect(index_path)
-                cur = conn.execute("SELECT DISTINCT folder FROM files ORDER BY folder")
+                # Extract folder as first path component (before first '/')
+                cur = conn.execute("""
+                    SELECT DISTINCT
+                        CASE
+                            WHEN instr(path, '/') > 0
+                            THEN substr(path, 1, instr(path, '/') - 1)
+                            ELSE path
+                        END as folder
+                    FROM files
+                    ORDER BY folder
+                """)
                 folders = [row[0] for row in cur]
                 conn.close()
                 if folders:
