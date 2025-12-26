@@ -250,7 +250,16 @@ class TreeLayout:
         end_date: datetime | None = None,
     ) -> Iterator[StoredMessage]:
         """Iterate over messages with optional filters."""
-        for eml_path in self._root.rglob("*.eml"):
+        # Optimize: if folder specified, only scan that subdirectory
+        if folder:
+            folder_path = self._root / folder
+            if not folder_path.exists():
+                return
+            search_root = folder_path
+        else:
+            search_root = self._root
+
+        for eml_path in search_root.rglob("*.eml"):
             # Skip .eml directory
             if ".eml" in eml_path.parts[:-1]:
                 continue
@@ -259,7 +268,7 @@ class TreeLayout:
             if not msg:
                 continue
 
-            # Filter by folder
+            # Filter by folder (still needed for non-folder scans)
             if folder and msg.folder != folder:
                 continue
 
