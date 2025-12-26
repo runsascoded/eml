@@ -9,7 +9,14 @@ import './ThreadViewer.scss'
 
 // API fetch functions
 async function fetchThread(threadId: string): Promise<ThreadResponse> {
-  const res = await fetch(`/api/thread-by-slug/${threadId}`)
+  // Detect if this is a message_id (contains @ or angle brackets) vs a slug
+  // Note: URL might already be encoded (%3C = <, %40 = @)
+  const decoded = decodeURIComponent(threadId)
+  const isMessageId = decoded.includes('@') || decoded.startsWith('<')
+  const endpoint = isMessageId
+    ? `/api/thread/${encodeURIComponent(decoded)}`
+    : `/api/thread-by-slug/${threadId}`
+  const res = await fetch(endpoint)
   const data = await res.json()
   if (data.error) throw new Error(data.error)
   return data

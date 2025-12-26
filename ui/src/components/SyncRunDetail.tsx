@@ -224,7 +224,7 @@ export function SyncRunDetail() {
                     {m.path ? (
                       <Link to={`/email/${m.path}`}>{m.uid}</Link>
                     ) : m.message_id ? (
-                      <Link to={`/thread/${encodeURIComponent(m.message_id)}`}>{m.uid}</Link>
+                      <Link to={`/thread/${m.message_id}`}>{m.uid}</Link>
                     ) : (
                       m.uid
                     )}
