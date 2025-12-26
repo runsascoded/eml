@@ -12,6 +12,7 @@ import click
 from click import argument, echo, option, style
 from rich.console import Console, Group
 from rich.live import Live
+from rich.text import Text
 from rich.progress import (
     BarColumn,
     Progress,
@@ -697,8 +698,42 @@ def push(
 
                 max_size_bytes = max_size * 1024 * 1024
 
+                # Track timing for ETA
+                start_time = time.time()
+                total_to_process = 0  # Will be set after all scans complete
+
                 def make_display():
                     """Generate Rich display for TUI."""
+                    # Calculate timing stats
+                    elapsed = time.time() - start_time
+                    elapsed_str = f"{int(elapsed // 60)}:{int(elapsed % 60):02d}"
+
+                    # Sum all progress: completed + in-flight
+                    with totals_lock:
+                        done = totals["pushed"] + totals["skipped"] + totals["failed"]
+                    # Add in-flight from active workers
+                    with state_lock:
+                        for ws in worker_states:
+                            if ws.status == "pushing":
+                                done += ws.progress
+
+                    # Calculate total from folder_progress
+                    total = 0
+                    with folder_progress_lock:
+                        for fp in folder_progress.values():
+                            total += fp["total_msgs"]
+
+                    # Rate and ETA
+                    rate = done / elapsed if elapsed > 0 else 0
+                    remaining = total - done if total > done else 0
+                    eta_secs = remaining / rate if rate > 0 else 0
+                    eta_str = f"{int(eta_secs // 60)}:{int(eta_secs % 60):02d}" if rate > 0 else "—"
+
+                    # Progress summary line
+                    pct = done * 100 // total if total > 0 else 0
+                    summary = f"[bold]Progress:[/] {done:,}/{total:,} ({pct}%) | [dim]Elapsed:[/] {elapsed_str} | [dim]Rate:[/] {rate:.1f}/s | [dim]ETA:[/] {eta_str}"
+                    summary_text = Text.from_markup(summary)
+
                     # Completed folders (last N)
                     completed_table = Table.grid(padding=(0, 2))
                     completed_table.add_column("Status", width=3)
@@ -747,7 +782,7 @@ def push(
                             in_progress_table.add_row(
                                 "[cyan]⋯[/]",
                                 folder_name[:30],
-                                f"[cyan]{bar}[/] {done_msgs}/{total_msgs} ({fp['completed']}/{fp['total_batches']} batches)"
+                                f"[cyan]{bar}[/] {done_msgs:,}/{total_msgs:,} ({pct}%)"
                             )
 
                     # Active workers
@@ -787,7 +822,7 @@ def push(
                                 progress_str
                             )
 
-                    return Group(completed_table, in_progress_table, "", active_table)
+                    return Group(summary_text, "", completed_table, in_progress_table, "", active_table)
 
                 def scan_folder_for_messages(src_folder: str, dst_folder: str):
                     """Scan local folder for unpushed messages. Returns list of (path, message_id) or StoredMessage."""
