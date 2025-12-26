@@ -298,11 +298,47 @@ export function EmailViewer() {
       {email.attachments.length > 0 && (
         <div className="attachments">
           <h3>Attachments</h3>
-          {email.attachments.map((att, i) => (
-            <div key={i} className="attachment">
-              {att.filename} ({att.content_type}, {formatSize(att.size)})
-            </div>
-          ))}
+          <div className="attachment-grid">
+            {email.attachments.map((att, i) => {
+              const attachmentUrl = `/api/attachment/${email.path}/${encodeURIComponent(att.filename)}`
+              const isImage = att.content_type.startsWith('image/')
+              const isPdf = att.content_type === 'application/pdf'
+              const isVideo = att.content_type.startsWith('video/')
+              // Only show image previews for smaller files (< 500KB) to avoid loading huge images
+              const showImagePreview = isImage && att.size < 500 * 1024
+
+              return (
+                <a
+                  key={i}
+                  href={attachmentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`attachment-item ${showImagePreview ? 'image' : ''}`}
+                >
+                  {showImagePreview && (
+                    <img
+                      src={attachmentUrl}
+                      alt={att.filename}
+                      className="attachment-preview"
+                      loading="lazy"
+                    />
+                  )}
+                  {isImage && !showImagePreview && (
+                    <div className="attachment-icon image-large">🖼️</div>
+                  )}
+                  {isPdf && <div className="attachment-icon pdf">PDF</div>}
+                  {isVideo && <div className="attachment-icon video">▶</div>}
+                  {!isImage && !isPdf && !isVideo && (
+                    <div className="attachment-icon file">📎</div>
+                  )}
+                  <div className="attachment-info">
+                    <span className="attachment-name" title={att.filename}>{att.filename}</span>
+                    <span className="attachment-meta">{formatSize(att.size)}</span>
+                  </div>
+                </a>
+              )
+            })}
+          </div>
         </div>
       )}
 
