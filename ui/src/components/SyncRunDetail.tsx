@@ -69,6 +69,19 @@ function formatDuration(startedAt: string, endedAt: string | null): string {
   return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`
 }
 
+function formatRelativeTime(iso: string | null): string {
+  if (!iso) return '-'
+  const date = new Date(iso)
+  const now = new Date()
+  const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000)
+
+  if (diffSec < 60) return `${diffSec}s ago`
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`
+  // For older, show time
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
 export function SyncRunDetail() {
   const { runId } = useParams<{ runId: string }>()
   const [showShortcuts, setShowShortcuts] = useState(false)
@@ -216,6 +229,7 @@ export function SyncRunDetail() {
               <tr>
                 <th>UID</th>
                 <th>Result</th>
+                <th>Time</th>
                 <th>Path / Error</th>
               </tr>
             </thead>
@@ -227,6 +241,9 @@ export function SyncRunDetail() {
                     <span className={`status-pill ${m.result}`}>
                       {m.result}
                     </span>
+                  </td>
+                  <td className="time" title={m.recorded_at || undefined}>
+                    {formatRelativeTime(m.recorded_at)}
                   </td>
                   <td className="path">
                     {m.result === 'failed' && m.error ? (

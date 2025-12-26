@@ -27,12 +27,13 @@ from rich.table import Table
 from ..config import AccountConfig, find_eml_root, load_config
 from ..imap import IMAPClient, quote_folder
 from ..storage import MessageStorage, get_msgs_db_path
-from ..syncs import SyncsDB
+from ..syncs import SyncsDB, get_syncs_db
 
 from .utils import (
     clear_sync_status,
     err,
     get_account_any,
+    get_eligible_accounts,
     get_imap_client,
     get_storage_layout,
     has_config,
@@ -462,7 +463,7 @@ def push_folder(
 @tag_option
 @option('-u', '--user', help="IMAP username (overrides account)")
 @option('-v', '--verbose', is_flag=True, help="Show each message")
-@argument('account')
+@argument('account', required=False)
 def push(
     allow_missing_dates: bool,
     checkpoint_interval: int,
@@ -478,26 +479,52 @@ def push(
     tag: str | None,
     user: str | None,
     verbose: bool,
-    account: str,
+    account: str | None,
 ):
     """Push emails from local storage to IMAP destination.
 
     By default, preserves source folder structure (Inbox→INBOX, Sent→[Gmail]/Sent Mail).
     Use -f to push all messages to a single destination folder.
 
+    If ACCOUNT is omitted and exactly one push-eligible account exists, it will be used.
+
     \b
     Examples:
+      eml push                            # Auto-select if one push-eligible account
       eml push g                          # Push preserving folders
       eml push g -f INBOX                 # Push all to single folder
       eml push g -F Sent                  # Push only Sent folder (→ [Gmail]/Sent Mail)
       eml ps zoho -n                      # Dry run
       eml push zoho -l 10 -v              # Push 10, verbose
     """
+    # Auto-select account if not provided
+    if not account:
+        eligible = get_eligible_accounts("push")
+        if len(eligible) == 0:
+            err("No push-eligible accounts configured.")
+            err("  eml account add g/user gmail user@example.com")
+            sys.exit(1)
+        elif len(eligible) == 1:
+            account = eligible[0][0]
+            echo(f"Using account: {account}")
+        else:
+            err("Multiple push-eligible accounts found. Specify one:")
+            for name, acct in eligible:
+                mode_info = f" [{acct.mode}]" if acct.mode != "both" else ""
+                err(f"  {name}{mode_info}")
+            sys.exit(1)
+
     # Look up account
     acct = get_account_any(account)
     if not acct:
         err(f"Account '{account}' not found.")
         err("  eml account add g/user gmail user@example.com")
+        sys.exit(1)
+
+    # Check account mode restriction
+    if hasattr(acct, 'mode') and acct.mode == "pull":
+        err(f"Account '{account}' is configured as pull-only.")
+        err("Use a different account, or update with: eml account add --push-only ...")
         sys.exit(1)
 
     dst_type = acct.type
@@ -595,7 +622,7 @@ def push(
 
         # Write push status file
         if has_cfg and not dry_run:
-            folder_desc = "(all folders)" if preserve_folders else single_folder
+            folder_desc = "*" if preserve_folders else single_folder
             write_sync_status("push", account, folder_desc, total_count, 0, root)
             atexit.register(clear_sync_status, root)
 
@@ -683,6 +710,7 @@ def push(
                 state_lock = threading.Lock()
 
                 # Track folder batch completion
+                # Each folder tracks: total_batches, completed, pushed, skipped, failed, total_msgs, ever_active
                 folder_progress: dict[str, dict] = {}
                 folder_progress_lock = threading.Lock()
 
@@ -696,6 +724,10 @@ def push(
                 totals_lock = threading.Lock()
                 totals = {"pushed": 0, "skipped": 0, "failed": 0}
 
+                # Global message counter for record_message uid parameter
+                msg_counter = {"value": 0}
+                msg_counter_lock = threading.Lock()
+
                 max_size_bytes = max_size * 1024 * 1024
 
                 # Track timing for ETA
@@ -706,32 +738,40 @@ def push(
                     """Generate Rich display for TUI."""
                     # Calculate timing stats
                     elapsed = time.time() - start_time
-                    elapsed_str = f"{int(elapsed // 60)}:{int(elapsed % 60):02d}"
+                    if elapsed >= 3600:
+                        elapsed_str = f"{int(elapsed // 3600)}:{int((elapsed % 3600) // 60):02d}:{int(elapsed % 60):02d}"
+                    else:
+                        elapsed_str = f"{int(elapsed // 60)}:{int(elapsed % 60):02d}"
 
-                    # Sum all progress: completed + in-flight
-                    with totals_lock:
-                        done = totals["pushed"] + totals["skipped"] + totals["failed"]
-                    # Add in-flight from active workers
+                    # Calculate total and done from folder_progress
+                    total = 0
+                    done = 0
+                    with folder_progress_lock:
+                        for fp in folder_progress.values():
+                            total += fp["total_msgs"]
+                            # Completed batches in this folder
+                            done += fp["pushed"] + fp["skipped"] + fp["failed"]
+                    # Add in-flight progress from active workers
                     with state_lock:
                         for ws in worker_states:
                             if ws.status == "pushing":
                                 done += ws.progress
 
-                    # Calculate total from folder_progress
-                    total = 0
-                    with folder_progress_lock:
-                        for fp in folder_progress.values():
-                            total += fp["total_msgs"]
-
                     # Rate and ETA
                     rate = done / elapsed if elapsed > 0 else 0
                     remaining = total - done if total > done else 0
                     eta_secs = remaining / rate if rate > 0 else 0
-                    eta_str = f"{int(eta_secs // 60)}:{int(eta_secs % 60):02d}" if rate > 0 else "—"
+                    if rate <= 0:
+                        eta_str = "—"
+                    elif eta_secs >= 3600:
+                        eta_str = f"{int(eta_secs // 3600)}:{int((eta_secs % 3600) // 60):02d}:{int(eta_secs % 60):02d}"
+                    else:
+                        eta_str = f"{int(eta_secs // 60)}:{int(eta_secs % 60):02d}"
 
-                    # Progress summary line
-                    pct = done * 100 // total if total > 0 else 0
-                    summary = f"[bold]Progress:[/] {done:,}/{total:,} ({pct}%) | [dim]Elapsed:[/] {elapsed_str} | [dim]Rate:[/] {rate:.1f}/s | [dim]ETA:[/] {eta_str}"
+                    # Progress summary line - show 1 decimal for large totals
+                    pct = done * 100 / total if total > 0 else 0
+                    pct_str = f"{pct:.1f}" if total >= 1000 else f"{int(pct)}"
+                    summary = f"[bold]Progress:[/] {done:,}/{total:,} ({pct_str}%) | [dim]Elapsed:[/] {elapsed_str} | [dim]Rate:[/] {rate:.1f}/s | [dim]ETA:[/] {eta_str}"
                     summary_text = Text.from_markup(summary)
 
                     # Completed folders (last N)
@@ -777,22 +817,37 @@ def push(
                                     if ws.folder == folder_name and ws.status == "pushing":
                                         has_active_workers = True
                                         done_msgs += ws.progress
-                            pct = done_msgs * 100 // total_msgs if total_msgs else 0
-                            bar_len = 20
-                            filled = pct * bar_len // 100
-                            bar = "━" * filled + "╸" + "─" * (bar_len - filled - 1)
-                            # Queued (no workers) vs Active (has workers)
+                            pct = done_msgs * 100 / total_msgs if total_msgs else 0
+                            pct_str = f"{pct:.1f}" if total_msgs >= 1000 else f"{int(pct)}"
+                            ever_active = fp.get("ever_active", False)
+
+                            # Three states: active (has workers), paused (had workers, none now), queued (never had workers)
                             if has_active_workers:
+                                # Active: bright cyan with animated indicator
+                                bar_len = 20
+                                filled = int(pct * bar_len // 100)
+                                bar = "━" * filled + "╸" + "─" * (bar_len - filled - 1)
                                 in_progress_table.add_row(
                                     "[cyan]⋯[/]",
                                     folder_name[:30],
-                                    f"[cyan]{bar}[/] {done_msgs:,}/{total_msgs:,} ({pct}%)"
+                                    f"[cyan]{bar}[/] {done_msgs:,}/{total_msgs:,} ({pct_str}%)"
+                                )
+                            elif ever_active and done_msgs > 0:
+                                # Paused: has progress but no current workers - show dimmed bar
+                                bar_len = 20
+                                filled = int(pct * bar_len // 100)
+                                bar = "━" * filled + "╸" + "─" * (bar_len - filled - 1)
+                                in_progress_table.add_row(
+                                    "[yellow]◦[/]",
+                                    f"[yellow]{folder_name[:30]}[/]",
+                                    f"[dim yellow]{bar}[/] [yellow]{done_msgs:,}/{total_msgs:,} ({pct_str}%)[/]"
                                 )
                             else:
+                                # Queued: never started - most dim, no progress bar
                                 in_progress_table.add_row(
                                     "[dim]○[/]",
                                     f"[dim]{folder_name[:30]}[/]",
-                                    f"[dim]{bar} {done_msgs:,}/{total_msgs:,} ({pct}%) queued[/]"
+                                    f"[dim]... queued ({total_msgs:,} msgs)[/]"
                                 )
 
                     # Active workers
@@ -834,10 +889,14 @@ def push(
 
                     return Group(summary_text, "", completed_table, in_progress_table, "", active_table)
 
-                def scan_folder_for_messages(src_folder: str, dst_folder: str):
-                    """Scan local folder for unpushed messages. Returns list of (path, message_id) or StoredMessage."""
+                def scan_folder_for_messages(src_folder: str, dst_folder: str, worker_syncs_db: SyncsDB | None):
+                    """Scan local folder for unpushed messages. Returns list of (path, message_id) or StoredMessage.
+
+                    Args:
+                        worker_syncs_db: Worker's own SyncsDB connection (thread-safe).
+                    """
                     # Pre-fetch all pushed IDs for this folder (single query)
-                    pushed_set = syncs_db.get_pushed_ids(account, dst_folder) if syncs_db else set()
+                    pushed_set = worker_syncs_db.get_pushed_ids(account, dst_folder) if worker_syncs_db else set()
 
                     # Fast path: use index.db if available (avoids parsing .eml files)
                     index_path = root / ".eml" / "index.db"
@@ -876,8 +935,12 @@ def push(
 
                     return messages
 
-                def push_single_message(msg, worker_client: IMAPClient, dst_folder: str):
-                    """Push a single message. Returns (result_type, error_msg)."""
+                def push_single_message(msg, worker_client: IMAPClient, dst_folder: str, msg_idx: int, worker_syncs_db: SyncsDB | None):
+                    """Push a single message. Returns (result_type, error_msg).
+
+                    Args:
+                        worker_syncs_db: Worker's own SyncsDB connection (thread-safe).
+                    """
                     if dry_run:
                         return "pushed", None
 
@@ -885,6 +948,9 @@ def push(
                     if msg.raw is None:
                         parsed = layout._parse_eml(msg.path)
                         if not parsed:
+                            if worker_syncs_db and run_id:
+                                worker_syncs_db.record_message(run_id, msg_idx, "failed",
+                                    error=f"Could not parse {msg.path}", message_id=msg.message_id)
                             return "failed", f"Could not parse {msg.path}"
                         msg.raw = parsed.raw
                         msg.date = parsed.date
@@ -896,10 +962,16 @@ def push(
                     # Skip oversized messages
                     if msg_size > max_size_bytes:
                         size_mb = msg_size / 1024 / 1024
+                        if worker_syncs_db and run_id:
+                            worker_syncs_db.record_message(run_id, msg_idx, "skipped",
+                                error=f"Size {size_mb:.1f}MB > {max_size}MB", message_id=msg.message_id)
                         return "skipped", f"Size {size_mb:.1f}MB > {max_size}MB"
 
                     # Check for missing date
                     if msg.date is None and not allow_missing_dates:
+                        if worker_syncs_db and run_id:
+                            worker_syncs_db.record_message(run_id, msg_idx, "failed",
+                                error="No parseable date", message_id=msg.message_id)
                         return "failed", "No parseable date"
 
                     try:
@@ -922,14 +994,27 @@ def push(
                         )
 
                         if success[0] == "OK":
-                            if syncs_db:
-                                syncs_db.mark_pushed(msg.message_id, account, dst_folder)
+                            if worker_syncs_db:
+                                worker_syncs_db.mark_pushed(msg.message_id, account, dst_folder)
                                 log_pushed_message(account, msg.message_id, str(msg.path) if hasattr(msg, 'path') else None, msg.subject, root)
+                            if worker_syncs_db and run_id:
+                                rel_path = str(msg.path.relative_to(root)) if hasattr(msg, 'path') and msg.path else None
+                                worker_syncs_db.record_message(run_id, msg_idx, "pushed",
+                                    path=rel_path, message_id=msg.message_id)
                             return "pushed", None
                         else:
+                            if worker_syncs_db and run_id:
+                                worker_syncs_db.record_message(run_id, msg_idx, "failed",
+                                    error=f"IMAP returned: {success}", message_id=msg.message_id)
                             return "failed", f"IMAP returned: {success}"
 
                     except Exception as e:
+                        try:
+                            if worker_syncs_db and run_id:
+                                worker_syncs_db.record_message(run_id, msg_idx, "failed",
+                                    error=str(e), message_id=msg.message_id)
+                        except Exception:
+                            pass  # Don't let recording failure kill the worker
                         return "failed", str(e)
 
                 def worker_thread(worker_id: int):
@@ -937,6 +1022,7 @@ def push(
                     nonlocal scans_remaining
                     ws = worker_states[worker_id]
                     worker_client = None
+                    worker_syncs_db = None
 
                     try:
                         # Create IMAP connection
@@ -951,6 +1037,11 @@ def push(
                                     worker_client = get_imap_client(dst_type)
                                 worker_client.connect(dst_user, dst_password)
 
+                        # Create worker's own SyncsDB connection (thread-safe)
+                        if has_cfg and not dry_run:
+                            worker_syncs_db = get_syncs_db(root)
+                            worker_syncs_db.connect()
+
                         ws.status = "idle"
 
                         while True:
@@ -960,8 +1051,14 @@ def push(
                                 # Only exit when queue is empty AND all scans are done
                                 with scans_lock:
                                     all_scans_done = scans_remaining == 0
-                                if work_queue.empty() and all_scans_done:
+                                    remaining = scans_remaining
+                                qsize = work_queue.qsize()
+                                if qsize == 0 and all_scans_done:
+                                    # Log worker exit for debugging
+                                    console.log(f"[dim]Worker {worker_id} exiting: qsize=0, scans_remaining=0[/]")
                                     break
+                                # Debug: log when we're waiting but not exiting
+                                # console.log(f"[dim]W{worker_id}: qsize={qsize}, scans={remaining}[/]")
                                 continue
 
                             if isinstance(task, ScanFolderTask):
@@ -972,7 +1069,7 @@ def push(
                                 ws.total = 0
 
                                 try:
-                                    messages = scan_folder_for_messages(task.src_folder, task.dst_folder)
+                                    messages = scan_folder_for_messages(task.src_folder, task.dst_folder, worker_syncs_db)
 
                                     if not messages:
                                         # No messages to push - folder done
@@ -997,6 +1094,7 @@ def push(
                                                 "skipped": 0,
                                                 "failed": 0,
                                                 "total_msgs": len(messages),
+                                                "ever_active": False,  # Will be set True when a worker starts on it
                                             }
 
                                         for batch_idx, batch in enumerate(batches):
@@ -1034,12 +1132,22 @@ def push(
                                 ws.pushed = 0
                                 ws.skipped = 0
 
+                                # Mark folder as ever having had a worker
+                                with folder_progress_lock:
+                                    if task.src_folder in folder_progress:
+                                        folder_progress[task.src_folder]["ever_active"] = True
+
                                 batch_pushed = 0
                                 batch_skipped = 0
                                 batch_failed = 0
 
                                 for msg in task.messages:
-                                    result_type, error_msg = push_single_message(msg, worker_client, task.dst_folder)
+                                    # Get unique message index for record_message
+                                    with msg_counter_lock:
+                                        msg_idx = msg_counter["value"]
+                                        msg_counter["value"] += 1
+
+                                    result_type, error_msg = push_single_message(msg, worker_client, task.dst_folder, msg_idx, worker_syncs_db)
                                     if result_type == "pushed":
                                         batch_pushed += 1
                                         ws.pushed += 1
@@ -1087,9 +1195,15 @@ def push(
 
                     except Exception as e:
                         ws.status = "failed"
+                        console.log(f"[red]Worker {worker_id} failed: {type(e).__name__}: {e}[/]")
                     finally:
                         ws.status = "done"
                         # Cleanup
+                        if worker_syncs_db:
+                            try:
+                                worker_syncs_db.disconnect()
+                            except Exception:
+                                pass
                         if worker_id > 0 and worker_client and worker_client._conn:
                             try:
                                 worker_client.disconnect()
@@ -1108,17 +1222,111 @@ def push(
                         threads.append(t)
 
                     # Update display while workers run
+                    last_progress_update = 0
                     while any(t.is_alive() for t in threads):
                         live.update(make_display())
+
+                        # Update live progress for web UI every second
+                        now = time.time()
+                        if syncs_db and run_id and now - last_progress_update >= 1.0:
+                            last_progress_update = now
+                            elapsed = now - start_time
+
+                            # Gather stats - must get worker state first to calculate in-flight per folder
+                            total = 0
+                            done = 0
+
+                            # First, get worker state to know in-flight progress per folder
+                            with state_lock:
+                                workers_data = []
+                                in_flight_per_folder: dict[str, int] = {}
+                                in_flight_pushed = 0
+                                in_flight_skipped = 0
+                                for ws in worker_states:
+                                    workers_data.append({
+                                        "id": ws.worker_id,
+                                        "status": ws.status,
+                                        "folder": ws.folder,
+                                        "progress": ws.progress,
+                                        "total": ws.total,
+                                    })
+                                    if ws.status == "pushing" and ws.folder:
+                                        in_flight_per_folder[ws.folder] = in_flight_per_folder.get(ws.folder, 0) + ws.progress
+                                        in_flight_pushed += ws.pushed
+                                        in_flight_skipped += ws.skipped
+
+                            # Now gather folder data including in-flight progress
+                            with folder_progress_lock:
+                                folders_data = []
+                                for folder_name, fp in folder_progress.items():
+                                    total += fp["total_msgs"]
+                                    # Completed batch progress
+                                    folder_done = fp["pushed"] + fp["skipped"] + fp["failed"]
+                                    # Add in-flight worker progress for this folder
+                                    folder_done += in_flight_per_folder.get(folder_name, 0)
+                                    done += folder_done
+
+                                    # Determine status: completed, active, paused, queued
+                                    if fp["completed"] >= fp["total_batches"]:
+                                        status = "completed"
+                                        active_workers = 0
+                                    else:
+                                        active_workers = sum(1 for ws in workers_data
+                                                            if ws["folder"] == folder_name and ws["status"] == "pushing")
+                                        if active_workers > 0:
+                                            status = "active"
+                                        elif fp.get("ever_active", False):
+                                            status = "paused"
+                                        else:
+                                            status = "queued"
+
+                                    folders_data.append({
+                                        "folder": folder_name,
+                                        "total": fp["total_msgs"],
+                                        "done": folder_done,
+                                        "pushed": fp["pushed"],
+                                        "skipped": fp["skipped"],
+                                        "failed": fp["failed"],
+                                        "status": status,
+                                        "active_workers": active_workers,
+                                    })
+
+                            rate = done / elapsed if elapsed > 0 else 0
+                            remaining = total - done if total > done else 0
+                            eta_secs = int(remaining / rate) if rate > 0 else 0
+
+                            # Sum pushed/skipped/failed from folder_progress + in-flight workers
+                            total_pushed = sum(fp["pushed"] for fp in folder_progress.values()) + in_flight_pushed
+                            total_skipped = sum(fp["skipped"] for fp in folder_progress.values()) + in_flight_skipped
+                            total_failed = sum(fp["failed"] for fp in folder_progress.values())
+
+                            syncs_db.update_live_progress(
+                                run_id=run_id,
+                                total_msgs=total,
+                                done_msgs=done,
+                                pushed=total_pushed,
+                                skipped=total_skipped,
+                                failed=total_failed,
+                                rate=rate,
+                                eta_seconds=eta_secs,
+                                folders=folders_data,
+                                workers=workers_data,
+                            )
+
                         time.sleep(0.25)
 
                     for t in threads:
                         t.join()
 
-                # Update totals from parallel results
-                total_pushed = totals["pushed"]
-                total_skipped = totals["skipped"]
-                total_failed = totals["failed"]
+                # Clear live progress now that sync is done
+                if syncs_db and run_id:
+                    syncs_db.clear_live_progress(run_id)
+
+                # Update totals from folder_progress (includes partial folders if killed)
+                with folder_progress_lock:
+                    total_pushed = sum(fp["pushed"] for fp in folder_progress.values())
+                    total_skipped = sum(fp["skipped"] for fp in folder_progress.values())
+                    total_failed = sum(fp["failed"] for fp in folder_progress.values())
 
                 # Update sync run
                 if syncs_db and run_id:

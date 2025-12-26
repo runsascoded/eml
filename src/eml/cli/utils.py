@@ -259,6 +259,37 @@ def get_account_any(name: str) -> Account | AccountConfig | None:
     return get_account(name)
 
 
+def get_eligible_accounts(operation: str) -> list[tuple[str, AccountConfig]]:
+    """Get accounts eligible for the given operation ('pull' or 'push').
+
+    Returns list of (name, AccountConfig) tuples for accounts whose mode
+    allows the operation (mode == operation or mode == 'both').
+    """
+    root = find_eml_root()
+    if not root or not has_config(root):
+        return []
+
+    config = load_config(root)
+    eligible = []
+    for name, acct in config.accounts.items():
+        mode = getattr(acct, 'mode', 'both')
+        if mode == 'both' or mode == operation:
+            eligible.append((name, acct))
+    return eligible
+
+
+def get_default_account(operation: str) -> tuple[str, AccountConfig] | None:
+    """Get the default account for an operation if exactly one is eligible.
+
+    Returns (name, AccountConfig) if exactly one account is eligible,
+    None otherwise.
+    """
+    eligible = get_eligible_accounts(operation)
+    if len(eligible) == 1:
+        return eligible[0]
+    return None
+
+
 def format_date(dt: datetime | None) -> str:
     return dt.strftime("%Y-%m-%d") if dt else "?"
 

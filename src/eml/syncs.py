@@ -43,6 +43,7 @@ class SyncRunMessage:
     error: str | None  # error message for failed messages
     content_hash: str | None  # for dedup tracking
     message_id: str | None  # email Message-ID header
+    recorded_at: datetime | None = None  # when processed
 
 
 @dataclass
@@ -148,6 +149,7 @@ class SyncsDB:
                 error TEXT,  -- error message for failed
                 content_hash TEXT,  -- for dedup tracking
                 message_id TEXT,  -- email Message-ID header
+                recorded_at TEXT,  -- when this message was processed
                 PRIMARY KEY (run_id, uid)
             );
 
@@ -165,8 +167,36 @@ class SyncsDB:
 
             CREATE INDEX IF NOT EXISTS idx_pushed_ids_account_folder
                 ON pushed_ids(dest_account, dest_folder);
+
+            -- Live progress for web UI (ephemeral, one row per active sync)
+            CREATE TABLE IF NOT EXISTS live_progress (
+                run_id INTEGER PRIMARY KEY REFERENCES sync_runs(id),
+                total_msgs INTEGER DEFAULT 0,
+                done_msgs INTEGER DEFAULT 0,
+                pushed INTEGER DEFAULT 0,
+                skipped INTEGER DEFAULT 0,
+                failed INTEGER DEFAULT 0,
+                rate REAL DEFAULT 0,
+                eta_seconds INTEGER DEFAULT 0,
+                started_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                folders_json TEXT,  -- JSON: [{name, total, done, status}, ...]
+                workers_json TEXT   -- JSON: [{id, status, folder, progress, total}, ...]
+            );
         """)
         self.conn.commit()
+
+        # Migrations for existing databases
+        self._migrate_schema()
+
+    def _migrate_schema(self) -> None:
+        """Apply schema migrations for existing databases."""
+        # Add recorded_at column to sync_run_messages if missing
+        cur = self.conn.execute("PRAGMA table_info(sync_run_messages)")
+        columns = {row["name"] for row in cur}
+        if "recorded_at" not in columns:
+            self.conn.execute("ALTER TABLE sync_run_messages ADD COLUMN recorded_at TEXT")
+            self.conn.commit()
 
     # -------------------------------------------------------------------------
     # Sync runs - first-class tracking of pull/push operations
@@ -259,11 +289,18 @@ class SyncsDB:
         self.conn.commit()
 
     def get_sync_run(self, sync_run_id: int) -> SyncRun | None:
-        """Get a sync run by ID."""
+        """Get a sync run by ID, with live_progress for running syncs."""
         cur = self.conn.execute("""
-            SELECT id, operation, account, folder, started_at, ended_at,
-                   status, total, fetched, skipped, failed, error_message
-            FROM sync_runs WHERE id = ?
+            SELECT
+                sr.id, sr.operation, sr.account, sr.folder, sr.started_at, sr.ended_at,
+                sr.status, sr.error_message,
+                COALESCE(lp.total_msgs, sr.total) as total,
+                COALESCE(lp.pushed, sr.fetched) as fetched,
+                COALESCE(lp.skipped, sr.skipped) as skipped,
+                COALESCE(lp.failed, sr.failed) as failed
+            FROM sync_runs sr
+            LEFT JOIN live_progress lp ON sr.id = lp.run_id AND sr.status = 'running'
+            WHERE sr.id = ?
         """, (sync_run_id,))
         row = cur.fetchone()
         if not row:
@@ -293,24 +330,31 @@ class SyncsDB:
         conditions = []
         params: list = []
         if account:
-            conditions.append("account = ?")
+            conditions.append("sr.account = ?")
             params.append(account)
         if folder:
-            conditions.append("folder = ?")
+            conditions.append("sr.folder = ?")
             params.append(folder)
         if operation:
-            conditions.append("operation = ?")
+            conditions.append("sr.operation = ?")
             params.append(operation)
 
         where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         params.extend([limit, offset])
 
+        # LEFT JOIN with live_progress to get real-time stats for running syncs
         cur = self.conn.execute(f"""
-            SELECT id, operation, account, folder, started_at, ended_at,
-                   status, total, fetched, skipped, failed, error_message
-            FROM sync_runs
+            SELECT
+                sr.id, sr.operation, sr.account, sr.folder, sr.started_at, sr.ended_at,
+                sr.status, sr.error_message,
+                COALESCE(lp.total_msgs, sr.total) as total,
+                COALESCE(lp.pushed, sr.fetched) as fetched,
+                COALESCE(lp.skipped, sr.skipped) as skipped,
+                COALESCE(lp.failed, sr.failed) as failed
+            FROM sync_runs sr
+            LEFT JOIN live_progress lp ON sr.id = lp.run_id AND sr.status = 'running'
             {where}
-            ORDER BY started_at DESC
+            ORDER BY sr.started_at DESC
             LIMIT ? OFFSET ?
         """, params)
 
@@ -376,6 +420,94 @@ class SyncsDB:
         )
 
     # -------------------------------------------------------------------------
+    # Live progress - real-time updates for web UI
+    # -------------------------------------------------------------------------
+
+    def update_live_progress(
+        self,
+        run_id: int,
+        total_msgs: int,
+        done_msgs: int,
+        pushed: int,
+        skipped: int,
+        failed: int,
+        rate: float,
+        eta_seconds: int,
+        folders: list[dict] | None = None,
+        workers: list[dict] | None = None,
+    ) -> None:
+        """Update live progress for web UI.
+
+        Args:
+            run_id: Sync run ID
+            total_msgs: Total messages to process
+            done_msgs: Messages processed so far
+            pushed/skipped/failed: Breakdown of results
+            rate: Messages per second
+            eta_seconds: Estimated time remaining
+            folders: List of {name, total, done, status} dicts
+            workers: List of {id, status, folder, progress, total} dicts
+        """
+        import json
+        now = datetime.now().isoformat()
+        folders_json = json.dumps(folders) if folders else None
+        workers_json = json.dumps(workers) if workers else None
+
+        self.conn.execute("""
+            INSERT OR REPLACE INTO live_progress
+            (run_id, total_msgs, done_msgs, pushed, skipped, failed, rate, eta_seconds,
+             started_at, updated_at, folders_json, workers_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+                    COALESCE((SELECT started_at FROM live_progress WHERE run_id = ?), ?),
+                    ?, ?, ?)
+        """, (run_id, total_msgs, done_msgs, pushed, skipped, failed, rate, int(eta_seconds),
+              run_id, now, now, folders_json, workers_json))
+        self.conn.commit()
+
+    def get_live_progress(self, run_id: int | None = None) -> dict | None:
+        """Get live progress for a sync run (or most recent if run_id is None)."""
+        import json
+        if run_id:
+            cur = self.conn.execute("""
+                SELECT lp.*, sr.operation, sr.account, sr.folder
+                FROM live_progress lp
+                JOIN sync_runs sr ON lp.run_id = sr.id
+                WHERE lp.run_id = ?
+            """, (run_id,))
+        else:
+            cur = self.conn.execute("""
+                SELECT lp.*, sr.operation, sr.account, sr.folder
+                FROM live_progress lp
+                JOIN sync_runs sr ON lp.run_id = sr.id
+                ORDER BY lp.updated_at DESC LIMIT 1
+            """)
+        row = cur.fetchone()
+        if not row:
+            return None
+        return {
+            "run_id": row["run_id"],
+            "operation": row["operation"],
+            "account": row["account"],
+            "folder": row["folder"],
+            "total_msgs": row["total_msgs"],
+            "done_msgs": row["done_msgs"],
+            "pushed": row["pushed"],
+            "skipped": row["skipped"],
+            "failed": row["failed"],
+            "rate": row["rate"],
+            "eta_seconds": row["eta_seconds"],
+            "started_at": row["started_at"],
+            "updated_at": row["updated_at"],
+            "folders": json.loads(row["folders_json"]) if row["folders_json"] else [],
+            "workers": json.loads(row["workers_json"]) if row["workers_json"] else [],
+        }
+
+    def clear_live_progress(self, run_id: int) -> None:
+        """Clear live progress when sync completes."""
+        self.conn.execute("DELETE FROM live_progress WHERE run_id = ?", (run_id,))
+        self.conn.commit()
+
+    # -------------------------------------------------------------------------
     # Sync run messages - per-UID tracking
     # -------------------------------------------------------------------------
 
@@ -400,11 +532,12 @@ class SyncsDB:
             content_hash: SHA256 hash of content
             message_id: Email Message-ID header
         """
+        now = datetime.now().isoformat()
         self.conn.execute("""
             INSERT OR REPLACE INTO sync_run_messages
-                (run_id, uid, result, path, error, content_hash, message_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (run_id, uid, result, path, error, content_hash, message_id))
+                (run_id, uid, result, path, error, content_hash, message_id, recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (run_id, uid, result, path, error, content_hash, message_id, now))
         self.conn.commit()
 
     def get_run_messages(
@@ -439,10 +572,10 @@ class SyncsDB:
         params.extend([limit, offset])
 
         cur = self.conn.execute(f"""
-            SELECT run_id, uid, result, path, error, content_hash, message_id
+            SELECT run_id, uid, result, path, error, content_hash, message_id, recorded_at
             FROM sync_run_messages
             {where}
-            ORDER BY uid
+            ORDER BY recorded_at DESC, uid
             LIMIT ? OFFSET ?
         """, params)
 
@@ -455,6 +588,7 @@ class SyncsDB:
                 error=row["error"],
                 content_hash=row["content_hash"],
                 message_id=row["message_id"],
+                recorded_at=datetime.fromisoformat(row["recorded_at"]) if row["recorded_at"] else None,
             )
             for row in cur
         ]
@@ -511,26 +645,28 @@ class SyncsDB:
         """
         cutoff = (datetime.now() - timedelta(hours=limit_hours)).isoformat()
 
-        conditions = ["started_at >= ?"]
+        conditions = ["sr.started_at >= ?"]
         params: list = [cutoff]
         if account:
-            conditions.append("account = ?")
+            conditions.append("sr.account = ?")
             params.append(account)
         if folder:
-            conditions.append("folder = ?")
+            conditions.append("sr.folder = ?")
             params.append(folder)
 
         where = f"WHERE {' AND '.join(conditions)}"
 
+        # LEFT JOIN with live_progress to get real-time stats for running syncs
         cur = self.conn.execute(f"""
             SELECT
-                strftime('%Y-%m-%d %H:00', started_at) as hour,
-                SUM(CASE WHEN operation = 'pull' THEN fetched ELSE 0 END) as pulled,
-                SUM(CASE WHEN operation = 'push' THEN fetched ELSE 0 END) as pushed,
-                SUM(CASE WHEN operation = 'pull' THEN skipped ELSE 0 END) as pull_skipped,
-                SUM(CASE WHEN operation = 'push' THEN skipped ELSE 0 END) as push_skipped,
-                SUM(failed) as failed
-            FROM sync_runs
+                strftime('%Y-%m-%d %H:00', sr.started_at) as hour,
+                SUM(CASE WHEN sr.operation = 'pull' THEN COALESCE(lp.pushed, sr.fetched) ELSE 0 END) as pulled,
+                SUM(CASE WHEN sr.operation = 'push' THEN COALESCE(lp.pushed, sr.fetched) ELSE 0 END) as pushed,
+                SUM(CASE WHEN sr.operation = 'pull' THEN COALESCE(lp.skipped, sr.skipped) ELSE 0 END) as pull_skipped,
+                SUM(CASE WHEN sr.operation = 'push' THEN COALESCE(lp.skipped, sr.skipped) ELSE 0 END) as push_skipped,
+                SUM(COALESCE(lp.failed, sr.failed)) as failed
+            FROM sync_runs sr
+            LEFT JOIN live_progress lp ON sr.id = lp.run_id AND sr.status = 'running'
             {where}
             GROUP BY hour
             ORDER BY hour DESC

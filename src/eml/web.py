@@ -23,13 +23,35 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 import uvicorn
 
-from .config import get_eml_root
+from .config import get_eml_root, load_config
 from .index import FileIndex, IndexedFile
 from .syncs import get_syncs_db
 from .uids import get_uids_db
 
 
 app = FastAPI(title="EML Status")
+
+
+@app.on_event("startup")
+def cleanup_orphaned_syncs():
+    """Clean up any orphaned running syncs on server startup."""
+    try:
+        root = get_eml_root()
+        syncs_db_path = root / ".eml" / "syncs.db"
+        if syncs_db_path.exists():
+            with get_syncs_db(root) as db:
+                # Clean up orphaned runs (running for >60 min with no live_progress)
+                count = db.cleanup_stale_runs(max_age_minutes=60)
+                if count > 0:
+                    print(f"Cleaned up {count} orphaned sync run(s)")
+                # Also clean any live_progress with no updates for >60s
+                db.conn.execute("""
+                    DELETE FROM live_progress
+                    WHERE datetime(updated_at) < datetime('now', '-60 seconds')
+                """)
+                db.conn.commit()
+    except Exception:
+        pass  # Not in a project dir or no syncs.db
 
 
 def get_index_db(root: Path) -> FileIndex:
@@ -139,6 +161,23 @@ def api_health():
     }
 
 
+@app.get("/api/accounts")
+def api_accounts():
+    """Get configured accounts with their modes."""
+    root = get_root()
+    config = load_config(root)
+    accounts = []
+    for name, acct in sorted(config.accounts.items()):
+        accounts.append({
+            "name": name,
+            "type": acct.type,
+            "user": acct.user,
+            "host": acct.host,
+            "mode": acct.mode,
+        })
+    return {"accounts": accounts}
+
+
 @app.get("/api/folders")
 def api_folders(account: str | None = None):
     """Get list of folders with activity."""
@@ -219,58 +258,101 @@ def api_status(account: str = "y", folder: str | None = None):
 
 
 @app.get("/api/folder-stats")
-def api_folder_stats(account: str = "y"):
-    """Get per-folder UID stats: pulled vs server counts for each folder."""
+def api_folder_stats():
+    """Get per-folder stats: local .eml counts, plus counts per configured account."""
     root = get_root()
-    uids_db_path = root / ".eml" / "uids.db"
-    if not uids_db_path.exists():
-        return JSONResponse({"error": "No uids.db found"}, status_code=404)
+    config = load_config(root)
 
-    with get_uids_db(root) as db:
-        # Get pulled counts per folder
-        cur = db.conn.execute(
-            """
-            SELECT folder, COUNT(*) as pulled
-            FROM pulled_uids
-            WHERE account = ?
-            GROUP BY folder
-            ORDER BY pulled DESC
-            """,
-            (account,)
-        )
-        pulled_by_folder = {row["folder"]: row["pulled"] for row in cur.fetchall()}
+    # 1. Get local .eml counts from index.db
+    local_by_folder: dict[str, int] = {}
+    index_path = root / ".eml" / "index.db"
+    if index_path.exists():
+        try:
+            conn = sqlite3.connect(index_path)
+            conn.row_factory = sqlite3.Row
+            cur = conn.execute("""
+                SELECT
+                    CASE
+                        WHEN instr(path, '/') > 0
+                        THEN substr(path, 1, instr(path, '/') - 1)
+                        ELSE path
+                    END as folder,
+                    COUNT(*) as cnt
+                FROM files
+                GROUP BY folder
+            """)
+            for row in cur:
+                local_by_folder[row["folder"]] = row["cnt"]
+            conn.close()
+        except Exception:
+            pass
 
-        # Get server UID counts per folder
-        cur = db.conn.execute(
-            """
-            SELECT folder, COUNT(*) as server
-            FROM server_uids
-            WHERE account = ?
-            GROUP BY folder
-            """,
-            (account,)
-        )
-        server_by_folder = {row["folder"]: row["server"] for row in cur.fetchall()}
+    # 2. Get per-account counts
+    # For each configured account, get pulled (if pull/both) or pushed (if push/both) counts
+    account_counts: dict[str, dict[str, int]] = {}  # account -> folder -> count
 
-        # Combine into list
-        all_folders = set(pulled_by_folder.keys()) | set(server_by_folder.keys())
-        stats = []
-        for folder in sorted(all_folders):
-            pulled = pulled_by_folder.get(folder, 0)
-            server = server_by_folder.get(folder, 0)
-            stats.append({
-                "folder": folder,
-                "pulled": pulled,
-                "server": server,
-            })
+    for acct_name, acct in config.accounts.items():
+        account_counts[acct_name] = {}
+        mode = acct.mode
 
-        # Sort by pulled count descending
-        stats.sort(key=lambda x: x["pulled"], reverse=True)
+        # Pull accounts: get pulled counts from uids.db
+        if mode in ('pull', 'both'):
+            uids_db_path = root / ".eml" / "uids.db"
+            if uids_db_path.exists():
+                try:
+                    with get_uids_db(root) as db:
+                        cur = db.conn.execute(
+                            "SELECT folder, COUNT(*) as cnt FROM pulled_uids WHERE account = ? GROUP BY folder",
+                            (acct_name,)
+                        )
+                        for row in cur.fetchall():
+                            account_counts[acct_name][row["folder"]] = row["cnt"]
+                except Exception:
+                    pass
 
-        return {
-            "account": account,
-            "folders": stats,
+        # Push accounts: get pushed counts from syncs.db
+        if mode in ('push', 'both'):
+            syncs_db_path = root / ".eml" / "syncs.db"
+            if syncs_db_path.exists():
+                try:
+                    from .syncs import SyncsDB
+                    syncs_db = SyncsDB(root / ".eml")
+                    syncs_db.connect()
+                    cur = syncs_db.conn.execute(
+                        "SELECT folder, COUNT(*) as cnt FROM pushed_ids WHERE account = ? GROUP BY folder",
+                        (acct_name,)
+                    )
+                    for row in cur.fetchall():
+                        # Add to existing count (for 'both' mode)
+                        account_counts[acct_name][row["folder"]] = \
+                            account_counts[acct_name].get(row["folder"], 0) + row["cnt"]
+                    syncs_db.disconnect()
+                except Exception:
+                    pass
+
+    # Combine all folders
+    all_folders = set(local_by_folder.keys())
+    for counts in account_counts.values():
+        all_folders |= set(counts.keys())
+
+    # Build stats with per-account columns
+    stats = []
+    for folder in sorted(all_folders):
+        row = {
+            "folder": folder,
+            "local": local_by_folder.get(folder, 0),
         }
+        for acct_name in config.accounts:
+            row[acct_name] = account_counts.get(acct_name, {}).get(folder, 0)
+        stats.append(row)
+
+    # Sort by local count descending
+    stats.sort(key=lambda x: x["local"], reverse=True)
+
+    return {
+        "accounts": list(config.accounts.keys()),
+        "folders": stats,
+    }
 
 
 @app.get("/api/histogram")
@@ -547,6 +629,7 @@ def api_sync_run_detail(run_id: int, message_status: str | None = None, limit: i
                     "path": m.path,
                     "content_hash": m.content_hash[:16] + "..." if m.content_hash else None,
                     "error": m.error,
+                    "recorded_at": m.recorded_at.isoformat() if m.recorded_at else None,
                 }
                 for m in messages
             ],
@@ -1191,6 +1274,61 @@ def api_fs_threads(
 def api_sync_status():
     """Get current sync operation status from SQLite."""
     root = get_root()
+
+    # Try new live_progress from syncs.db first
+    syncs_db_path = root / ".eml" / "syncs.db"
+    if syncs_db_path.exists():
+        try:
+            from .syncs import SyncsDB
+            syncs_db = SyncsDB(root / ".eml")
+            syncs_db.connect()
+            live = syncs_db.get_live_progress()
+
+            if live:
+                # Check if progress is stale (no update in 60 seconds = likely crashed)
+                updated_at = datetime.fromisoformat(live["updated_at"])
+                stale_seconds = (datetime.now() - updated_at).total_seconds()
+
+                if stale_seconds > 60:
+                    # Auto-cleanup: preserve counts, mark run as aborted, clear live_progress
+                    run_id = live["run_id"]
+                    syncs_db.conn.execute("""
+                        UPDATE sync_runs
+                        SET status = 'aborted', ended_at = datetime('now'),
+                            error_message = 'Sync process stopped unexpectedly',
+                            fetched = ?, skipped = ?, failed = ?, total = ?
+                        WHERE id = ? AND status = 'running'
+                    """, (live["pushed"], live["skipped"], live["failed"],
+                          live["total_msgs"], run_id))
+                    syncs_db.conn.commit()
+                    syncs_db.clear_live_progress(run_id)
+                    syncs_db.disconnect()
+                    return {"running": False}
+
+                syncs_db.disconnect()
+                return {
+                    "running": True,
+                    "run_id": live["run_id"],
+                    "operation": live.get("operation", "push"),
+                    "account": live.get("account"),
+                    "folder": live.get("folder"),
+                    "total": live["total_msgs"],
+                    "completed": live["done_msgs"],
+                    "pushed": live["pushed"],
+                    "skipped": live["skipped"],
+                    "failed": live["failed"],
+                    "rate": live["rate"],
+                    "eta_seconds": live["eta_seconds"],
+                    "started": live["started_at"],
+                    "updated": live["updated_at"],
+                    "folders": live["folders"],
+                    "workers": live["workers"],
+                }
+            syncs_db.disconnect()
+        except Exception:
+            pass  # Fall through to legacy sync-status.db
+
+    # Legacy: sync-status.db
     db_path = root / ".eml" / "sync-status.db"
     if not db_path.exists():
         return {"running": False}
@@ -1279,10 +1417,11 @@ async def api_stream(request: Request):
             except Exception:
                 pass
 
-            # Check for sync status changes
+            # Check for sync status changes (use updated_at for live progress detection)
             try:
                 sync = api_sync_status()
-                sync_hash = f"{sync.get('completed', 0)}:{sync.get('skipped', 0)}:{sync.get('running', False)}"
+                # Include updated_at to detect live progress changes
+                sync_hash = f"{sync.get('completed', 0)}:{sync.get('skipped', 0)}:{sync.get('running', False)}:{sync.get('updated', '')}"
                 if sync_hash != last_sync_hash:
                     last_sync_hash = sync_hash
                     events.append({

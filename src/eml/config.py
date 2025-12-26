@@ -34,6 +34,7 @@ class AccountConfig:
     password: str
     host: str | None = None
     port: int = 993
+    mode: str = "both"  # "pull", "push", or "both"
 
 
 @dataclass
@@ -105,6 +106,7 @@ def load_config(root: Path | None = None) -> EmlConfig:
             password=acct_data.get("password", ""),
             host=acct_data.get("host"),
             port=acct_data.get("port", 993),
+            mode=acct_data.get("mode", "both"),
         )
 
     return EmlConfig(
@@ -131,6 +133,8 @@ def save_config(config: EmlConfig, root: Path | None = None) -> None:
                 acct_data["host"] = acct.host
             if acct.port != 993:
                 acct_data["port"] = acct.port
+            if acct.mode != "both":
+                acct_data["mode"] = acct.mode
             data["accounts"][name] = acct_data
 
     with open(config_path, "w") as f:

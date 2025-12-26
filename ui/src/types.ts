@@ -1,3 +1,11 @@
+export interface Account {
+  name: string
+  type: string
+  user: string
+  host: string | null
+  mode: 'pull' | 'push' | 'both'
+}
+
 export interface Folder {
   account: string
   folder: string
@@ -26,6 +34,25 @@ export interface UIDStatus {
   error?: string
 }
 
+export interface SyncFolderProgress {
+  folder: string
+  total: number
+  done: number
+  pushed: number
+  skipped: number
+  failed: number
+  active_workers: number
+  status: 'active' | 'paused' | 'queued' | 'completed'
+}
+
+export interface SyncWorkerStatus {
+  id: number
+  folder: string | null
+  status: string
+  progress: number
+  total: number
+}
+
 export interface SyncStatus {
   running: boolean
   operation?: string
@@ -35,10 +62,17 @@ export interface SyncStatus {
   completed?: number
   skipped?: number
   failed?: number
+  pushed?: number
   current_subject?: string
   started?: string
+  updated?: string
   pid?: number
   error?: string
+  rate?: number
+  eta_seconds?: number
+  run_id?: number
+  folders?: SyncFolderProgress[]
+  workers?: SyncWorkerStatus[]
 }
 
 export interface HistogramEntry {
@@ -77,6 +111,7 @@ export interface SyncRunMessage {
   path: string | null
   content_hash: string | null
   error: string | null
+  recorded_at: string | null
 }
 
 export interface FolderDetail {
@@ -207,11 +242,11 @@ export interface ThreadResponse {
 
 export interface FolderStat {
   folder: string
-  pulled: number
-  server: number
+  local: number
+  [account: string]: string | number  // dynamic account columns
 }
 
 export interface FolderStatsResponse {
-  account: string
+  accounts: string[]
   folders: FolderStat[]
 }

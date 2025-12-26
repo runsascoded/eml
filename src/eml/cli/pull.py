@@ -34,6 +34,7 @@ from .utils import (
     clear_sync_status,
     err,
     get_account_any,
+    get_eligible_accounts,
     get_imap_client,
     get_storage_layout,
     has_config,
@@ -581,7 +582,7 @@ def pull_folder(
 @option('-T', '--cache-ttl', type=int, default=60, help="UID cache TTL in minutes (default 60, 0 = always refresh)")
 @option('-u', '--user', help="IMAP username (overrides account)")
 @option('-v', '--verbose', is_flag=True, help="Show each message")
-@argument('account')
+@argument('account', required=False)
 def pull(
     cache_ttl: int,
     checkpoint_interval: int,
@@ -597,19 +598,39 @@ def pull(
     tag: str | None,
     user: str | None,
     verbose: bool,
-    account: str,
+    account: str | None,
 ):
     """Pull emails from IMAP to local storage.
 
     By default, pulls from all folders. Use -f to pull specific folder(s).
 
+    If ACCOUNT is omitted and exactly one pull-eligible account exists, it will be used.
+
     \b
     Examples:
+      eml pull                            # Auto-select if one pull-eligible account
       eml pull gmail                      # Pull all folders
       eml pull gmail -f INBOX -f Sent     # Pull INBOX and Sent
       eml pull y/user -f INBOX -l 100     # Pull first 100 from INBOX
       eml pull gmail -n                   # Dry run
     """
+    # Auto-select account if not provided
+    if not account:
+        eligible = get_eligible_accounts("pull")
+        if len(eligible) == 0:
+            err("No pull-eligible accounts configured.")
+            err("  eml account add g/user gmail user@example.com")
+            sys.exit(1)
+        elif len(eligible) == 1:
+            account = eligible[0][0]
+            echo(f"Using account: {account}")
+        else:
+            err("Multiple pull-eligible accounts found. Specify one:")
+            for name, acct in eligible:
+                mode_info = f" [{acct.mode}]" if acct.mode != "both" else ""
+                err(f"  {name}{mode_info}")
+            sys.exit(1)
+
     # Look up account
     acct = get_account_any(account)
     if not acct:
@@ -617,6 +638,12 @@ def pull(
         err("Available accounts: eml accounts")
         err("Add an account: eml account add <name> <type> <user> -p <password>")
         err("Example: eml account add y yahoo user@yahoo.com -p 'app-password'")
+        sys.exit(1)
+
+    # Check account mode restriction
+    if hasattr(acct, 'mode') and acct.mode == "push":
+        err(f"Account '{account}' is configured as push-only.")
+        err("Use a different account, or update with: eml account add --pull-only ...")
         sys.exit(1)
 
     src_type = acct.type

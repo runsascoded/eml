@@ -8,7 +8,7 @@ import { Histogram } from './Histogram'
 import { RecentActivity } from './RecentActivity'
 import { SyncRunsList } from './SyncRunsList'
 import { Search } from './Search'
-import { useFolders, useStatus, useRecent, useHistogram, useSyncStatus, useSyncRuns, useSSE, useFolderStats } from '../hooks/useApi'
+import { useAccounts, useFolders, useStatus, useRecent, useHistogram, useSyncStatus, useSyncRuns, useSSE, useFolderStats } from '../hooks/useApi'
 import type { UIDStatus, PullActivity, SyncStatus } from '../types'
 
 export function Dashboard() {
@@ -17,6 +17,7 @@ export function Dashboard() {
   const [folder, setFolder] = useState<string | null>(null)  // null = All folders
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null)
 
+  const { accounts } = useAccounts()
   const { folders } = useFolders()
 
   // Set account from first folder when folders load
@@ -31,7 +32,7 @@ export function Dashboard() {
   const { pulls, refresh: refreshRecent } = useRecent(effectiveAccount, folder)
   const { data: histogramData } = useHistogram(effectiveAccount, folder)
   const { sync, refresh: refreshSync } = useSyncStatus()
-  const { runs } = useSyncRuns(5)
+  const { runs, refresh: refreshRuns } = useSyncRuns(5)
   const { data: folderStats } = useFolderStats(account)
 
   const handleFolderSelect = useCallback((acc: string, fld: string | null) => {
@@ -53,7 +54,8 @@ export function Dashboard() {
 
   const handleSyncUpdate = useCallback((_sync: SyncStatus) => {
     refreshSync()
-  }, [refreshSync])
+    refreshRuns()
+  }, [refreshSync, refreshRuns])
 
   useSSE(handleStatusUpdate, handleRecentUpdate, handleSyncUpdate)
 
@@ -105,10 +107,14 @@ export function Dashboard() {
           <SyncRunsList runs={runs} compact />
         </div>
         <div className="card">
-          <h2>UID Summary</h2>
+          <h2>Folder Summary</h2>
           {folder === null ? (
             folderStats?.folders ? (
-              <FolderStats folders={folderStats.folders} />
+              <FolderStats
+                folders={folderStats.folders}
+                accountNames={folderStats.accounts || []}
+                accounts={accounts}
+              />
             ) : (
               <p className="muted">Loading folder stats...</p>
             )

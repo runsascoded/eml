@@ -1,5 +1,21 @@
 import { useState, useEffect, useCallback } from 'react'
-import type { Folder, FolderDetail, PullActivity, UIDStatus, SyncStatus, HistogramData, SyncRun, SyncRunMessage, FolderStatsResponse } from '../types'
+import type { Account, Folder, FolderDetail, PullActivity, UIDStatus, SyncStatus, HistogramData, SyncRun, SyncRunMessage, FolderStatsResponse } from '../types'
+
+export function useAccounts() {
+  const [accounts, setAccounts] = useState<Account[]>([])
+
+  const refresh = useCallback(async () => {
+    const res = await fetch('/api/accounts')
+    const data = await res.json()
+    setAccounts(data.accounts || [])
+  }, [])
+
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  return { accounts, refresh }
+}
 
 export function useFolders() {
   const [folders, setFolders] = useState<Folder[]>([])
@@ -101,27 +117,55 @@ export function useSSE(
   onSync: (sync: SyncStatus) => void,
 ) {
   useEffect(() => {
-    const evtSource = new EventSource('/api/stream')
+    let evtSource: EventSource | null = null
+    let reconnectDelay = 1000
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let unmounted = false
 
-    evtSource.addEventListener('status', (e) => {
-      onStatus(JSON.parse(e.data))
-    })
+    function connect() {
+      if (unmounted) return
 
-    evtSource.addEventListener('recent', (e) => {
-      const data = JSON.parse(e.data)
-      onRecent(data.pulls || [])
-    })
+      evtSource = new EventSource('/api/stream')
 
-    evtSource.addEventListener('sync', (e) => {
-      onSync(JSON.parse(e.data))
-    })
+      evtSource.onopen = () => {
+        reconnectDelay = 1000  // Reset on successful connection
+      }
 
-    evtSource.onerror = () => {
-      console.log('SSE connection lost, reconnecting...')
-      evtSource.close()
+      evtSource.addEventListener('status', (e) => {
+        onStatus(JSON.parse(e.data))
+      })
+
+      evtSource.addEventListener('recent', (e) => {
+        const data = JSON.parse(e.data)
+        onRecent(data.pulls || [])
+      })
+
+      evtSource.addEventListener('sync', (e) => {
+        onSync(JSON.parse(e.data))
+      })
+
+      evtSource.onerror = () => {
+        console.log(`SSE connection lost, reconnecting in ${reconnectDelay}ms...`)
+        evtSource?.close()
+        evtSource = null
+
+        if (!unmounted) {
+          reconnectTimer = setTimeout(() => {
+            connect()
+          }, reconnectDelay)
+          // Exponential backoff, max 30s
+          reconnectDelay = Math.min(reconnectDelay * 2, 30000)
+        }
+      }
     }
 
-    return () => evtSource.close()
+    connect()
+
+    return () => {
+      unmounted = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      evtSource?.close()
+    }
   }, [onStatus, onRecent, onSync])
 }
 
@@ -244,14 +288,17 @@ export function useFolderDetail(account: string | null, folder: string | null) {
   return { data, loading, refresh }
 }
 
-export function useFolderStats(account: string | null) {
+export function useFolderStats(account?: string | null) {
   const [data, setData] = useState<FolderStatsResponse | null>(null)
 
   const refresh = useCallback(async () => {
-    if (!account) return
-    const res = await fetch(`/api/folder-stats?account=${account}`)
+    const params = new URLSearchParams()
+    if (account) params.set('account', account)
+    const res = await fetch(`/api/folder-stats?${params}`)
     const d = await res.json()
-    setData(d)
+    if (!d.error) {
+      setData(d)
+    }
   }, [account])
 
   useEffect(() => {
