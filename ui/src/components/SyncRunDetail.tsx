@@ -220,7 +220,15 @@ export function SyncRunDetail() {
             <tbody>
               {messages.map((m) => (
                 <tr key={m.uid} className={`status-${m.result}`}>
-                  <td className="uid">{m.uid}</td>
+                  <td className="uid">
+                    {m.path ? (
+                      <Link to={`/email/${m.path}`}>{m.uid}</Link>
+                    ) : m.message_id ? (
+                      <Link to={`/thread/${encodeURIComponent(m.message_id)}`}>{m.uid}</Link>
+                    ) : (
+                      m.uid
+                    )}
+                  </td>
                   <td className="status">
                     <span className={`status-pill ${m.result}`}>
                       {m.result}

@@ -203,6 +203,15 @@
       .uid {
         font-family: monospace;
         width: 100px;
+
+        a {
+          color: var(--color-primary);
+          text-decoration: none;
+
+          &:hover {
+            text-decoration: underline;
+          }
+        }
       }
 
       .status {
