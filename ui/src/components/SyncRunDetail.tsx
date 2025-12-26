@@ -230,8 +230,8 @@ export function SyncRunDetail() {
                     {formatRelativeTime(m.recorded_at)}
                   </td>
                   <td className="path">
-                    {m.result === 'failed' && m.error ? (
-                      <span className="error-text">{m.error}</span>
+                    {m.error ? (
+                      <span className={m.result === 'failed' ? 'error-text' : 'skip-text'}>{m.error}</span>
                     ) : m.path ? (
                       <Link to={`/email/${m.path}`}>{m.path}</Link>
                     ) : (
