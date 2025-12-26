@@ -257,6 +257,21 @@ def api_status(account: str = "y", folder: str | None = None):
         }
 
 
+# Gmail folder name mappings (from push.py)
+FROM_GMAIL_FOLDER = {
+    "[Gmail]/Sent Mail": "Sent",
+    "[Gmail]/Drafts": "Draft",
+    "[Gmail]/Trash": "Trash",
+    "[Gmail]/Spam": "Bulk",
+    "[Gmail]/All Mail": "Archive",
+}
+
+
+def normalize_gmail_folder(folder: str) -> str:
+    """Convert Gmail folder names to local equivalents."""
+    return FROM_GMAIL_FOLDER.get(folder, folder)
+
+
 @app.get("/api/folder-stats")
 def api_folder_stats():
     """Get per-folder stats: local .eml counts, plus counts per configured account."""
@@ -322,10 +337,13 @@ def api_folder_stats():
                         "SELECT dest_folder as folder, COUNT(*) as cnt FROM pushed_ids WHERE dest_account = ? GROUP BY dest_folder",
                         (acct_name,)
                     )
+                    is_gmail = acct.type == "gmail"
                     for row in cur.fetchall():
+                        # Normalize Gmail folder names to local equivalents
+                        folder = normalize_gmail_folder(row["folder"]) if is_gmail else row["folder"]
                         # Add to existing count (for 'both' mode)
-                        account_counts[acct_name][row["folder"]] = \
-                            account_counts[acct_name].get(row["folder"], 0) + row["cnt"]
+                        account_counts[acct_name][folder] = \
+                            account_counts[acct_name].get(folder, 0) + row["cnt"]
                     syncs_db.disconnect()
                 except Exception:
                     pass

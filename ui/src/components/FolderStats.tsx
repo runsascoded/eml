@@ -32,7 +32,7 @@ export function FolderStats({ folders, accountNames, accounts = [] }: FolderStat
   const getAccountMode = (name: string) => accounts.find(a => a.name === name)?.mode
 
   return (
-    <div className="folder-stats">
+    <div className="folder-stats" style={{ maxHeight: '500px', overflowY: 'auto' }}>
       {folders.length === 0 ? (
         <p className="muted">No folder data available</p>
       ) : (
@@ -54,7 +54,7 @@ export function FolderStats({ folders, accountNames, accounts = [] }: FolderStat
             </tr>
           </thead>
           <tbody>
-            {folders.slice(0, 15).map(f => (
+            {folders.map(f => (
               <tr key={f.folder}>
                 <td title={f.folder}>{f.folder.length > 20 ? f.folder.slice(0, 20) + '…' : f.folder}</td>
                 <td className="num">{f.local > 0 ? f.local.toLocaleString() : '-'}</td>
@@ -64,13 +64,6 @@ export function FolderStats({ folders, accountNames, accounts = [] }: FolderStat
                 })}
               </tr>
             ))}
-            {folders.length > 15 && (
-              <tr className="more-row">
-                <td colSpan={2 + accountNames.length}>
-                  … and {folders.length - 15} more folders
-                </td>
-              </tr>
-            )}
           </tbody>
           <tfoot>
             <tr>
