@@ -770,20 +770,30 @@ def push(
                             total_msgs = fp["total_msgs"]
                             # Include completed batch progress
                             done_msgs = fp["pushed"] + fp["skipped"] + fp["failed"]
-                            # Add in-flight progress from active workers on this folder
+                            # Check if any workers are on this folder + add in-flight progress
+                            has_active_workers = False
                             with state_lock:
                                 for ws in worker_states:
                                     if ws.folder == folder_name and ws.status == "pushing":
+                                        has_active_workers = True
                                         done_msgs += ws.progress
                             pct = done_msgs * 100 // total_msgs if total_msgs else 0
                             bar_len = 20
                             filled = pct * bar_len // 100
                             bar = "━" * filled + "╸" + "─" * (bar_len - filled - 1)
-                            in_progress_table.add_row(
-                                "[cyan]⋯[/]",
-                                folder_name[:30],
-                                f"[cyan]{bar}[/] {done_msgs:,}/{total_msgs:,} ({pct}%)"
-                            )
+                            # Queued (no workers) vs Active (has workers)
+                            if has_active_workers:
+                                in_progress_table.add_row(
+                                    "[cyan]⋯[/]",
+                                    folder_name[:30],
+                                    f"[cyan]{bar}[/] {done_msgs:,}/{total_msgs:,} ({pct}%)"
+                                )
+                            else:
+                                in_progress_table.add_row(
+                                    "[dim]○[/]",
+                                    f"[dim]{folder_name[:30]}[/]",
+                                    f"[dim]{bar} {done_msgs:,}/{total_msgs:,} ({pct}%) queued[/]"
+                                )
 
                     # Active workers
                     active_table = Table(show_header=True, show_edge=False, box=None)
