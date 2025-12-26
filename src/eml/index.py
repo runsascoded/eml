@@ -64,10 +64,19 @@ class FileIndex:
     def root(self) -> Path:
         return self._root
 
-    def connect(self) -> None:
-        """Open database connection and create schema if needed."""
+    def connect(self, check_same_thread: bool = True) -> None:
+        """Open database connection and create schema if needed.
+
+        Args:
+            check_same_thread: If False, allows connection to be used across threads
+                (caller must ensure thread-safety via locking).
+        """
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self._db_path, timeout=30.0)
+        self._conn = sqlite3.connect(
+            self._db_path,
+            timeout=30.0,
+            check_same_thread=check_same_thread,
+        )
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._create_schema()
