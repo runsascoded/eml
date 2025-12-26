@@ -59,24 +59,38 @@ export function Dashboard() {
 
   useSSE(handleStatusUpdate, handleRecentUpdate, handleSyncUpdate)
 
-  // Update page title with sync status
+  // Update page title and favicon with sync status
   useEffect(() => {
+    const favicon = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null
+    const defaultFavicon = '/mail.svg'
+
     if (sync?.running && sync.operation) {
-      const icon = sync.operation === 'push' ? '⬆️' : '⬇️'
+      // Update favicon to show push/pull arrow
+      if (favicon) {
+        favicon.href = sync.operation === 'push' ? '/push.svg' : '/pull.svg'
+      }
+
+      // Compact title: "3% 917/32979 g" (percentage first, no folder for *)
       const pct = sync.total && sync.completed !== undefined
         ? `${Math.round((sync.completed / sync.total) * 100)}%`
         : ''
       const progress = sync.total && sync.completed !== undefined
         ? `${sync.completed.toLocaleString()}/${sync.total.toLocaleString()}`
         : ''
-      const folder = sync.folder || ''
       const account = sync.account || ''
-      document.title = `${icon} ${folder} ${pct} ${progress} ${account}`.replace(/\s+/g, ' ').trim()
+      // Skip folder if it's "*" (all folders)
+      const folder = sync.folder && sync.folder !== '*' ? sync.folder : ''
+      const parts = [pct, progress, folder, account].filter(Boolean)
+      document.title = parts.join(' ')
     } else {
       document.title = 'EML Admin'
+      if (favicon) favicon.href = defaultFavicon
     }
     // Restore on unmount
-    return () => { document.title = 'EML Admin' }
+    return () => {
+      document.title = 'EML Admin'
+      if (favicon) favicon.href = defaultFavicon
+    }
   }, [sync?.running, sync?.operation, sync?.completed, sync?.total, sync?.folder, sync?.account])
 
   return (
