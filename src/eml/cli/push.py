@@ -1040,7 +1040,8 @@ def push(
                                 worker_client.connect(dst_user, dst_password)
 
                         # Create worker's own SyncsDB connection (thread-safe)
-                        if has_cfg and not dry_run:
+                        # Need this even in dry_run to check pushed_ids for accurate counts
+                        if has_cfg:
                             worker_syncs_db = get_syncs_db(root)
                             worker_syncs_db.connect()
 
