@@ -118,7 +118,7 @@ export function Dashboard() {
       <div className="grid">
         <div className="card">
           <h2>Recent Sync Runs <Link to="/admin/syncs" className="view-all-link">View all</Link></h2>
-          <SyncRunsList runs={runs} compact />
+          <SyncRunsList runs={runs} compact activeRunId={sync?.run_id} />
         </div>
         <div className="card">
           <h2>Folder Summary</h2>

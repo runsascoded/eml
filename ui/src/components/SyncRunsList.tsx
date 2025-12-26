@@ -5,6 +5,7 @@ import './SyncRunsList.scss'
 interface Props {
   runs: SyncRun[]
   compact?: boolean
+  activeRunId?: number  // Currently active sync run (from live progress)
 }
 
 function formatDuration(startedAt: string, endedAt: string | null): string {
@@ -29,13 +30,15 @@ function formatTime(iso: string): string {
     ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-function isStaleRunning(run: SyncRun): boolean {
-  // A "running" sync with no update in 10+ minutes is likely stale
+function isStaleRunning(run: SyncRun, activeRunId?: number): boolean {
+  // Not stale if it matches the currently active sync
+  if (activeRunId && run.id === activeRunId) return false
+  // A "running" sync with no live progress is likely stale
   if (run.status !== 'running') return false
   const start = new Date(run.started_at)
   const now = new Date()
   const minutesSinceStart = (now.getTime() - start.getTime()) / 1000 / 60
-  // If running for >10 min with no end time, likely stale
+  // If running for >10 min with no end time and not active, likely stale
   return minutesSinceStart > 10 && !run.ended_at
 }
 
@@ -45,7 +48,7 @@ function StatusBadge({ status, stale }: { status: string; stale?: boolean }) {
   return <span className={className}>{displayStatus}</span>
 }
 
-export function SyncRunsList({ runs, compact = false }: Props) {
+export function SyncRunsList({ runs, compact = false, activeRunId }: Props) {
   if (runs.length === 0) {
     return <div className="sync-runs-list empty">No sync runs recorded yet</div>
   }
@@ -53,7 +56,7 @@ export function SyncRunsList({ runs, compact = false }: Props) {
   return (
     <div className={`sync-runs-list ${compact ? 'compact' : ''}`}>
       {runs.map((run) => {
-        const stale = isStaleRunning(run)
+        const stale = isStaleRunning(run, activeRunId)
         return (
           <Link key={run.id} to={`/admin/sync/${run.id}`} className="sync-run-item">
             <div className="run-header">
