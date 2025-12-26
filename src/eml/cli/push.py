@@ -65,6 +65,15 @@ ZOHO_FOLDER_MAP = {
     "[Gmail]/Spam": "Bulk",
 }
 
+# Provider-specific size limits (in MB)
+# Gmail: https://support.google.com/mail/answer/6584 - 25MB send limit, but accepts larger via IMAP
+# Zoho: 25MB limit
+PROVIDER_SIZE_LIMITS = {
+    "gmail": 35,  # Gmail accepts up to ~35MB via IMAP append
+    "zoho": 25,
+}
+DEFAULT_SIZE_LIMIT = 25  # Conservative default for unknown providers
+
 
 # Task types for work-stealing queue
 @dataclass
@@ -136,7 +145,6 @@ def push_folder(
     delay: float,
     max_errors: int,
     verbose: bool,
-    checkpoint_interval: int,
     console: Console,
     created_folders: set,
     run_id: int | None,
@@ -450,7 +458,7 @@ def push_folder(
 @click.command(no_args_is_help=True)
 @require_init
 @option('-A', '--allow-missing-dates', is_flag=True, help="Allow pushing emails without parseable dates (uses current time)")
-@option('-b', '--batch', 'checkpoint_interval', default=100, help="Mark progress every N messages")
+@option('-b', '--batch-size', default=50, help="Messages per batch for parallel workers")
 @option('-d', '--delay', type=float, default=0, help="Delay between messages (seconds)")
 @option('-e', '--max-errors', default=10, help="Abort after N consecutive errors")
 @option('-f', '--folder', help="Push all to single destination folder (disables folder preservation)")
@@ -459,14 +467,14 @@ def push_folder(
 @option('-l', '--limit', type=int, help="Max emails to push")
 @option('-n', '--dry-run', is_flag=True, help="Show what would be pushed")
 @option('-p', '--password', help="IMAP password (overrides account)")
-@option('-S', '--max-size', type=int, default=25, help="Skip messages larger than N MB")
+@option('-S', '--max-size', type=int, default=None, help="Skip messages larger than N MB (default: 35 for Gmail, 25 for others)")
 @tag_option
 @option('-u', '--user', help="IMAP username (overrides account)")
 @option('-v', '--verbose', is_flag=True, help="Show each message")
 @argument('account', required=False)
 def push(
     allow_missing_dates: bool,
-    checkpoint_interval: int,
+    batch_size: int,
     delay: float,
     max_errors: int,
     folder: str | None,
@@ -475,7 +483,7 @@ def push(
     limit: int | None,
     dry_run: bool,
     password: str | None,
-    max_size: int,
+    max_size: int | None,
     tag: str | None,
     user: str | None,
     verbose: bool,
@@ -532,6 +540,11 @@ def push(
     dst_password = password or acct.password
     single_folder = folder  # If set, push all to this folder (disables preservation)
     preserve_folders = single_folder is None
+
+    # Compute effective max_size based on provider
+    if max_size is None:
+        max_size = PROVIDER_SIZE_LIMITS.get(dst_type, DEFAULT_SIZE_LIMIT)
+    echo(f"Max message size: {max_size}MB ({dst_type})")
 
     # Check for config
     root = find_eml_root()
@@ -640,7 +653,7 @@ def push(
         aborted = False
 
         if folders_to_push is not None:
-            if jobs == 1:
+            if False:  # Always use parallel path for consistent TUI
                 # Sequential folder processing - use existing push_folder
                 for src_folder_name in folders_to_push:
                     if aborted:
@@ -670,7 +683,6 @@ def push(
                         delay=delay,
                         max_errors=max_errors,
                         verbose=verbose,
-                        checkpoint_interval=checkpoint_interval,
                         console=console,
                         created_folders=created_folders,
                         run_id=run_id,
@@ -688,8 +700,8 @@ def push(
 
             else:
                 # Parallel processing with work-stealing queue (ScanFolderTask/PushBatchTask)
-                num_workers = min(jobs, len(folders_to_push))
-                batch_size = 50  # Messages per PushBatchTask
+                # Always use this path for consistent TUI (even for jobs=1)
+                num_workers = max(1, min(jobs, len(folders_to_push)))
 
                 # Work queue: ScanFolderTask or PushBatchTask
                 work_queue: Queue[ScanFolderTask | PushBatchTask] = Queue()
