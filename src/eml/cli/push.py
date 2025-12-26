@@ -685,6 +685,11 @@ def push(
                 folder_progress: dict[str, dict] = {}
                 folder_progress_lock = threading.Lock()
 
+                # Track active scans to prevent premature worker exit
+                active_scans = threading.Semaphore(len(folders_to_push))
+                scans_remaining = len(folders_to_push)
+                scans_lock = threading.Lock()
+
                 # Shared locks
                 created_folders_lock = threading.Lock()
                 totals_lock = threading.Lock()
@@ -715,6 +720,28 @@ def push(
                                 "[green]✓[/]",
                                 result.folder[:30],
                                 " ".join(stats_parts)
+                            )
+
+                    # In-progress folders (aggregated across workers)
+                    in_progress_table = Table.grid(padding=(0, 2))
+                    in_progress_table.add_column("Status", width=3)
+                    in_progress_table.add_column("Folder", width=30)
+                    in_progress_table.add_column("Progress", width=40)
+
+                    with folder_progress_lock:
+                        for folder_name, fp in folder_progress.items():
+                            if fp["completed"] >= fp["total_batches"]:
+                                continue  # Already in completed_folders
+                            total_msgs = fp["total_msgs"]
+                            done_msgs = fp["pushed"] + fp["skipped"] + fp["failed"]
+                            pct = done_msgs * 100 // total_msgs if total_msgs else 0
+                            bar_len = 20
+                            filled = pct * bar_len // 100
+                            bar = "━" * filled + "╸" + "─" * (bar_len - filled - 1)
+                            in_progress_table.add_row(
+                                "[cyan]⋯[/]",
+                                folder_name[:30],
+                                f"[cyan]{bar}[/] {done_msgs}/{total_msgs} ({fp['completed']}/{fp['total_batches']} batches)"
                             )
 
                     # Active workers
@@ -754,7 +781,7 @@ def push(
                                 progress_str
                             )
 
-                    return Group(completed_table, "", active_table)
+                    return Group(completed_table, in_progress_table, "", active_table)
 
                 def scan_folder_for_messages(src_folder: str, dst_folder: str):
                     """Scan local folder for unpushed messages. Returns list of (path, message_id) or StoredMessage."""
@@ -854,6 +881,7 @@ def push(
 
                 def worker_thread(worker_id: int):
                     """Worker: process ScanFolderTask and PushBatchTask from queue."""
+                    nonlocal scans_remaining
                     ws = worker_states[worker_id]
                     worker_client = None
 
@@ -876,7 +904,10 @@ def push(
                             try:
                                 task = work_queue.get(timeout=0.5)
                             except Empty:
-                                if work_queue.empty():
+                                # Only exit when queue is empty AND all scans are done
+                                with scans_lock:
+                                    all_scans_done = scans_remaining == 0
+                                if work_queue.empty() and all_scans_done:
                                     break
                                 continue
 
@@ -936,6 +967,10 @@ def push(
                                             failed=1,
                                             total_candidates=0,
                                         ))
+                                finally:
+                                    # Mark scan as done so workers know when all scans complete
+                                    with scans_lock:
+                                        scans_remaining -= 1
 
                             elif isinstance(task, PushBatchTask):
                                 # PUSH: push batch of messages

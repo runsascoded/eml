@@ -748,6 +748,10 @@ def pull(
             folder_progress: dict[str, dict] = {}
             folder_progress_lock = threading.Lock()
 
+            # Track active scans to prevent premature worker exit
+            scans_remaining = len(folders_to_pull)
+            scans_lock = threading.Lock()
+
             # Shared locks for thread safety
             file_index_lock = threading.Lock()
             failures: dict[str, dict[int, Exception]] = {}  # folder -> {uid -> exception}
@@ -959,6 +963,7 @@ def pull(
 
             def worker_thread(worker_id: int):
                 """Worker: process ScanTasks and FetchTasks from queue."""
+                nonlocal scans_remaining
                 ws = worker_states[worker_id]
                 worker_client = None
                 current_folder: str | None = None
@@ -993,8 +998,10 @@ def pull(
                         try:
                             task = work_queue.get(timeout=0.5)
                         except Empty:
-                            # Check if truly done (no pending work, no other workers adding tasks)
-                            if work_queue.empty():
+                            # Only exit when queue is empty AND all scans are done
+                            with scans_lock:
+                                all_scans_done = scans_remaining == 0
+                            if work_queue.empty() and all_scans_done:
                                 break
                             continue
 
@@ -1057,6 +1064,10 @@ def pull(
                                         failed=1,
                                         total_candidates=0,
                                     ))
+                            finally:
+                                # Mark scan as done so workers know when all scans complete
+                                with scans_lock:
+                                    scans_remaining -= 1
 
                         elif isinstance(task, FetchTask):
                             # FETCH: fetch batch of messages
