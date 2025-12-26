@@ -175,19 +175,19 @@ export function SyncRunDetail() {
 
         <div className="stats-bar">
           <button className={`stat all ${filter === 'all' ? 'active' : ''}`} onClick={() => handleFilterChange('all')}>
-            <span className="value">{run.total}</span>
+            <span className="value">{(run.fetched + run.skipped + run.failed).toLocaleString()}</span>
             <span className="label">All</span>
           </button>
           <button className={`stat ${run.operation === 'push' ? 'pushed' : 'new'} ${filter === 'fetched' ? 'active' : ''}`} onClick={() => handleFilterChange('fetched')}>
-            <span className="value">{run.fetched}</span>
+            <span className="value">{run.fetched.toLocaleString()}</span>
             <span className="label">{run.operation === 'push' ? 'Pushed' : 'New'}</span>
           </button>
           <button className={`stat skipped ${filter === 'skipped' ? 'active' : ''}`} onClick={() => handleFilterChange('skipped')}>
-            <span className="value">{run.skipped}</span>
+            <span className="value">{run.skipped.toLocaleString()}</span>
             <span className="label">Skipped</span>
           </button>
           <button className={`stat failed ${filter === 'failed' ? 'active' : ''}`} onClick={() => handleFilterChange('failed')}>
-            <span className="value">{run.failed}</span>
+            <span className="value">{run.failed.toLocaleString()}</span>
             <span className="label">Failed</span>
           </button>
         </div>
