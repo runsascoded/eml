@@ -3,12 +3,17 @@
 import email
 import email.header
 import email.utils
+import io
+import re
 import sqlite3
 import subprocess
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator
+
+import fitz  # PyMuPDF
 
 from .layouts.path_template import content_hash
 
@@ -33,6 +38,8 @@ class IndexedFile:
     thread_id: str | None
     thread_slug: str | None
     body_text: str | None
+    attachment_names: str | None  # comma-separated filenames
+    attachment_text: str | None  # extracted text from PDFs/Office docs
     size: int
     mtime: float
     indexed_at: datetime
@@ -118,6 +125,8 @@ class FileIndex:
                 thread_id TEXT,
                 thread_slug TEXT,
                 body_text TEXT,
+                attachment_names TEXT,
+                attachment_text TEXT,
                 size INTEGER,
                 mtime REAL,
                 indexed_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -137,16 +146,46 @@ class FileIndex:
             );
         """)
         self.conn.commit()
+        self._migrate_schema()
         self._create_fts()
+
+    def _migrate_schema(self) -> None:
+        """Add new columns to existing tables if they don't exist."""
+        # Get existing columns
+        cur = self.conn.execute("PRAGMA table_info(files)")
+        existing = {row["name"] for row in cur.fetchall()}
+
+        # Add missing columns
+        new_columns = [
+            ("attachment_names", "TEXT"),
+            ("attachment_text", "TEXT"),
+        ]
+        for col, typ in new_columns:
+            if col not in existing:
+                self.conn.execute(f"ALTER TABLE files ADD COLUMN {col} {typ}")
+        self.conn.commit()
 
     def _create_fts(self) -> None:
         """Create FTS5 virtual table for full-text search."""
-        # Check if FTS table exists
+        # Check if FTS table exists and has correct schema
         cur = self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='files_fts'"
         )
         if cur.fetchone():
-            return
+            # Check if it has the new columns by checking the SQL
+            cur = self.conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='files_fts'"
+            )
+            sql = cur.fetchone()["sql"] or ""
+            if "attachment_names" in sql and "attachment_text" in sql:
+                return  # Already has new columns
+            # Need to recreate - drop old FTS and triggers
+            self.conn.executescript("""
+                DROP TRIGGER IF EXISTS files_ai;
+                DROP TRIGGER IF EXISTS files_ad;
+                DROP TRIGGER IF EXISTS files_au;
+                DROP TABLE IF EXISTS files_fts;
+            """)
 
         self.conn.executescript("""
             CREATE VIRTUAL TABLE files_fts USING fts5(
@@ -155,26 +194,28 @@ class FileIndex:
                 body_text,
                 from_addr,
                 to_addr,
+                attachment_names,
+                attachment_text,
                 content='files',
                 content_rowid='id'
             );
 
             -- Triggers to keep FTS in sync
             CREATE TRIGGER IF NOT EXISTS files_ai AFTER INSERT ON files BEGIN
-                INSERT INTO files_fts(rowid, message_id, subject, body_text, from_addr, to_addr)
-                VALUES (new.id, new.message_id, new.subject, new.body_text, new.from_addr, new.to_addr);
+                INSERT INTO files_fts(rowid, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text)
+                VALUES (new.id, new.message_id, new.subject, new.body_text, new.from_addr, new.to_addr, new.attachment_names, new.attachment_text);
             END;
 
             CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN
-                INSERT INTO files_fts(files_fts, rowid, message_id, subject, body_text, from_addr, to_addr)
-                VALUES ('delete', old.id, old.message_id, old.subject, old.body_text, old.from_addr, old.to_addr);
+                INSERT INTO files_fts(files_fts, rowid, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text)
+                VALUES ('delete', old.id, old.message_id, old.subject, old.body_text, old.from_addr, old.to_addr, old.attachment_names, old.attachment_text);
             END;
 
             CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE ON files BEGIN
-                INSERT INTO files_fts(files_fts, rowid, message_id, subject, body_text, from_addr, to_addr)
-                VALUES ('delete', old.id, old.message_id, old.subject, old.body_text, old.from_addr, old.to_addr);
-                INSERT INTO files_fts(rowid, message_id, subject, body_text, from_addr, to_addr)
-                VALUES (new.id, new.message_id, new.subject, new.body_text, new.from_addr, new.to_addr);
+                INSERT INTO files_fts(files_fts, rowid, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text)
+                VALUES ('delete', old.id, old.message_id, old.subject, old.body_text, old.from_addr, old.to_addr, old.attachment_names, old.attachment_text);
+                INSERT INTO files_fts(rowid, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text)
+                VALUES (new.id, new.message_id, new.subject, new.body_text, new.from_addr, new.to_addr, new.attachment_names, new.attachment_text);
             END;
         """)
         self.conn.commit()
@@ -327,6 +368,8 @@ class FileIndex:
         thread_id: str | None,
         thread_slug: str | None,
         body_text: str | None,
+        attachment_names: str | None,
+        attachment_text: str | None,
         size: int,
         mtime: float,
     ) -> int:
@@ -334,8 +377,9 @@ class FileIndex:
         date_str = date.isoformat() if date else None
         cur = self.conn.execute(
             """INSERT INTO files (path, content_hash, message_id, date, from_addr, to_addr, cc_addr,
-                                  subject, in_reply_to, references_, thread_id, thread_slug, body_text, size, mtime)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  subject, in_reply_to, references_, thread_id, thread_slug, body_text,
+                                  attachment_names, attachment_text, size, mtime)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(path) DO UPDATE SET
                    content_hash = excluded.content_hash,
                    message_id = excluded.message_id,
@@ -349,11 +393,14 @@ class FileIndex:
                    thread_id = excluded.thread_id,
                    thread_slug = excluded.thread_slug,
                    body_text = excluded.body_text,
+                   attachment_names = excluded.attachment_names,
+                   attachment_text = excluded.attachment_text,
                    size = excluded.size,
                    mtime = excluded.mtime,
                    indexed_at = CURRENT_TIMESTAMP""",
             (path, content_hash, message_id, date_str, from_addr, to_addr, cc_addr,
-             subject, in_reply_to, references, thread_id, thread_slug, body_text, size, mtime)
+             subject, in_reply_to, references, thread_id, thread_slug, body_text,
+             attachment_names, attachment_text, size, mtime)
         )
         return cur.lastrowid or 0
 
@@ -534,6 +581,115 @@ class FileIndex:
         except Exception:
             return str(value)
 
+    def _extract_attachments(self, msg) -> tuple[str | None, str | None]:
+        """Extract attachment filenames and text content for FTS.
+
+        Returns:
+            (attachment_names, attachment_text) - comma-separated names and extracted text
+        """
+        names = []
+        texts = []
+
+        for part in msg.walk():
+            content_disposition = part.get("Content-Disposition", "")
+            if "attachment" not in content_disposition:
+                # Also check for non-text parts with filenames (inline images, etc.)
+                if part.get_content_maintype() in ("text", "multipart"):
+                    continue
+                if not part.get_filename():
+                    continue
+
+            filename = part.get_filename()
+            if filename:
+                # Decode MIME-encoded filename
+                filename = self._decode_header(filename)
+                names.append(filename)
+
+            # Try to extract text from supported types
+            payload = part.get_payload(decode=True)
+            if not payload:
+                continue
+
+            content_type = part.get_content_type().lower()
+            text = None
+
+            # PDF text extraction
+            if content_type == "application/pdf":
+                text = self._extract_pdf_text(payload)
+            # Office OOXML text extraction
+            elif content_type in (
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ):
+                text = self._extract_ooxml_text(payload, content_type)
+
+            if text:
+                texts.append(text)
+
+        attachment_names = ", ".join(names) if names else None
+        attachment_text = "\n\n".join(texts) if texts else None
+        return attachment_names, attachment_text
+
+    def _extract_pdf_text(self, data: bytes, max_pages: int = 10) -> str | None:
+        """Extract text from PDF using PyMuPDF."""
+        try:
+            doc = fitz.open(stream=data, filetype="pdf")
+            text_parts = []
+            for i, page in enumerate(doc):
+                if i >= max_pages:
+                    break
+                text_parts.append(page.get_text())
+            doc.close()
+            text = "\n".join(text_parts).strip()
+            # Limit text size for FTS (avoid huge blobs)
+            return text[:50000] if text else None
+        except Exception:
+            return None
+
+    def _extract_ooxml_text(self, data: bytes, content_type: str) -> str | None:
+        """Extract text from Office Open XML files (.docx, .xlsx, .pptx)."""
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data))
+
+            if "wordprocessingml" in content_type:
+                # DOCX: word/document.xml
+                if "word/document.xml" in zf.namelist():
+                    xml = zf.read("word/document.xml").decode("utf-8", errors="replace")
+                    text = re.sub(r'<[^>]+>', ' ', xml)
+                    text = re.sub(r'\s+', ' ', text).strip()
+                    zf.close()
+                    return text[:50000] if text else None
+
+            elif "spreadsheetml" in content_type:
+                # XLSX: xl/sharedStrings.xml contains text content
+                if "xl/sharedStrings.xml" in zf.namelist():
+                    xml = zf.read("xl/sharedStrings.xml").decode("utf-8", errors="replace")
+                    text = re.sub(r'<[^>]+>', ' ', xml)
+                    text = re.sub(r'\s+', ' ', text).strip()
+                    zf.close()
+                    return text[:50000] if text else None
+
+            elif "presentationml" in content_type:
+                # PPTX: ppt/slides/slide*.xml
+                texts = []
+                for name in sorted(zf.namelist()):
+                    if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
+                        xml = zf.read(name).decode("utf-8", errors="replace")
+                        text = re.sub(r'<[^>]+>', ' ', xml)
+                        text = re.sub(r'\s+', ' ', text).strip()
+                        texts.append(text)
+                        if len(texts) >= 20:  # Limit slides
+                            break
+                zf.close()
+                combined = "\n".join(texts)
+                return combined[:50000] if combined else None
+
+            zf.close()
+            return None
+        except Exception:
+            return None
+
     def _index_file(self, path: Path) -> bool:
         """Index a single .eml file. Returns True if indexed."""
         try:
@@ -573,6 +729,9 @@ class FileIndex:
         # Extract body text for FTS
         body_text = self._extract_body_text(msg)
 
+        # Extract attachment info
+        attachment_names, attachment_text = self._extract_attachments(msg)
+
         self.add_file(
             path=rel_path,
             content_hash=sha,
@@ -587,6 +746,8 @@ class FileIndex:
             thread_id=thread_id,
             thread_slug=thread_slug,
             body_text=body_text,
+            attachment_names=attachment_names,
+            attachment_text=attachment_text,
             size=stat.st_size,
             mtime=stat.st_mtime,
         )
@@ -703,6 +864,8 @@ class FileIndex:
             thread_id=row["thread_id"],
             thread_slug=row["thread_slug"],
             body_text=row["body_text"],
+            attachment_names=row["attachment_names"] if "attachment_names" in row.keys() else None,
+            attachment_text=row["attachment_text"] if "attachment_text" in row.keys() else None,
             size=row["size"] or 0,
             mtime=row["mtime"] or 0.0,
             indexed_at=indexed_at,
@@ -855,8 +1018,8 @@ class FileIndex:
         # Delete and recreate FTS content
         self.conn.execute("DELETE FROM files_fts")
         cur = self.conn.execute("""
-            INSERT INTO files_fts(rowid, message_id, subject, body_text, from_addr, to_addr)
-            SELECT id, message_id, subject, body_text, from_addr, to_addr FROM files
+            INSERT INTO files_fts(rowid, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text)
+            SELECT id, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text FROM files
         """)
         self.conn.commit()
         return cur.rowcount
