@@ -27,23 +27,26 @@ from .utils import err, get_account_any, get_imap_client, require_init
 
 @click.command()
 @require_init
-@option('-u', '--update', 'update_only', is_flag=True, help="Incremental update (only new/changed files)")
-@option('-s', '--stats', 'show_stats', is_flag=True, help="Show index statistics")
 @option('-c', '--check', 'check_only', is_flag=True, help="Check index freshness")
-def index(update_only: bool, show_stats: bool, check_only: bool):
+@option('-j', '--workers', type=int, default=None, help="Parallel workers (default: CPU count - 1)")
+@option('-s', '--stats', 'show_stats', is_flag=True, help="Show index statistics")
+@option('-u', '--update', 'update_only', is_flag=True, help="Incremental update (only new/changed files)")
+def index(check_only: bool, workers: int | None, show_stats: bool, update_only: bool):
     """Build or update persistent file index.
 
     \b
     Examples:
-      eml index                    # Full rebuild
+      eml index                    # Full rebuild (parallel)
+      eml index -j 1               # Full rebuild (serial)
       eml index -u                 # Incremental update
       eml index -s                 # Show statistics
       eml index -c                 # Check if stale
 
     The index enables O(1) lookups by Message-ID or content hash,
-    instead of scanning all files on each operation.
+    instead of scanning all files on each operation. Full rebuilds
+    run in parallel by default (use -j 1 for serial).
     """
-    from ..index import FileIndex
+    from ..index import DEFAULT_WORKERS, FileIndex
 
     root = get_eml_root()
     eml_dir = root / ".eml"
@@ -113,7 +116,8 @@ def index(update_only: bool, show_stats: bool, check_only: bool):
             echo(f"Deleted:  {deleted:,}")
         else:
             # Full rebuild
-            echo("Building index...")
+            num_workers = workers if workers is not None else DEFAULT_WORKERS
+            echo(f"Building index ({num_workers} workers)...")
 
             # Count files first
             file_count = sum(1 for _ in root.rglob("*.eml")
@@ -133,7 +137,7 @@ def index(update_only: bool, show_stats: bool, check_only: bool):
                 def progress_cb(current, total):
                     progress.update(task, completed=current)
 
-                indexed, skipped, errors = idx.rebuild(progress_cb)
+                indexed, skipped, errors = idx.rebuild(progress_cb, workers=num_workers)
 
             echo()
             echo(f"Indexed:  {indexed:,}")

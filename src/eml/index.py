@@ -4,10 +4,12 @@ import email
 import email.header
 import email.utils
 import io
+import os
 import re
 import sqlite3
 import subprocess
 import zipfile
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +20,263 @@ import fitz  # PyMuPDF
 from .layouts.path_template import content_hash
 
 
+# Default parallelism: use all CPUs but leave one free
+DEFAULT_WORKERS = max(1, (os.cpu_count() or 4) - 1)
+
 INDEX_DB = "index.db"
+
+
+def _parse_eml_file(args: tuple[Path, Path]) -> dict | None:
+    """Parse a single .eml file and extract indexable data.
+
+    This is a module-level function so it can be pickled for multiprocessing.
+
+    Args:
+        args: (file_path, root_path) tuple
+
+    Returns:
+        Dict with extracted data, or None if parsing failed
+    """
+    path, root = args
+    try:
+        stat = path.stat()
+        raw = path.read_bytes()
+        msg = email.message_from_bytes(raw)
+    except Exception:
+        return None
+
+    rel_path = str(path.relative_to(root))
+    sha = content_hash(raw)
+    message_id = msg.get("Message-ID", "").strip() or None
+
+    # Parse date
+    date = None
+    date_str = msg.get("Date", "")
+    if date_str:
+        try:
+            date = email.utils.parsedate_to_datetime(date_str)
+        except Exception:
+            pass
+
+    # Threading headers
+    in_reply_to = msg.get("In-Reply-To", "").strip() or None
+    references = msg.get("References", "").strip() or None
+
+    # Decode MIME-encoded headers
+    subject = _decode_header_value(msg.get("Subject", ""))
+    from_addr = _decode_header_value(msg.get("From", ""))
+    to_addr = _decode_header_value(msg.get("To", ""))
+    cc_addr = _decode_header_value(msg.get("Cc", ""))
+
+    # Compute thread_id
+    thread_id = _compute_thread_id_static(message_id, in_reply_to, references)
+    thread_slug = _compute_thread_slug_static(subject, thread_id)
+
+    # Extract body text
+    body_text = _extract_body_text_static(msg)
+
+    # Extract attachments
+    attachment_names, attachment_text = _extract_attachments_static(msg)
+
+    return {
+        "path": rel_path,
+        "content_hash": sha,
+        "message_id": message_id,
+        "date": date,
+        "from_addr": from_addr,
+        "to_addr": to_addr,
+        "cc_addr": cc_addr,
+        "subject": subject,
+        "in_reply_to": in_reply_to,
+        "references": references,
+        "thread_id": thread_id,
+        "thread_slug": thread_slug,
+        "body_text": body_text,
+        "attachment_names": attachment_names,
+        "attachment_text": attachment_text,
+        "size": stat.st_size,
+        "mtime": stat.st_mtime,
+    }
+
+
+def _decode_header_value(value: str | None) -> str:
+    """Decode MIME-encoded header value."""
+    if not value:
+        return ""
+    if hasattr(value, '__class__') and value.__class__.__name__ == 'Header':
+        value = str(value)
+    try:
+        decoded_parts = email.header.decode_header(value)
+        result = ""
+        for part, charset in decoded_parts:
+            if isinstance(part, bytes):
+                result += part.decode(charset or 'utf-8', errors='replace')
+            else:
+                result += part
+        return result
+    except Exception:
+        return str(value)
+
+
+def _compute_thread_id_static(
+    message_id: str | None,
+    in_reply_to: str | None,
+    references: str | None,
+) -> str | None:
+    """Compute thread_id from message threading headers."""
+    if references:
+        refs = references.split()
+        if refs:
+            return refs[0].strip("<>")
+    if in_reply_to:
+        return in_reply_to.strip("<>")
+    if message_id:
+        return message_id.strip("<>")
+    return None
+
+
+def _compute_thread_slug_static(subject: str, thread_id: str | None) -> str | None:
+    """Compute URL-friendly thread slug from subject."""
+    import hashlib
+    if not subject:
+        return None
+    clean = re.sub(r'^(Re|Fwd|Fw):\s*', '', subject, flags=re.IGNORECASE).strip()
+    if not clean:
+        clean = subject
+    slug = re.sub(r'[^a-zA-Z0-9]+', '-', clean.lower()).strip('-')[:50]
+    if thread_id:
+        hash_suffix = hashlib.sha256(thread_id.encode()).hexdigest()[:8]
+        slug = f"{slug}-{hash_suffix}"
+    return slug or None
+
+
+def _extract_body_text_static(msg) -> str | None:
+    """Extract plain text body from email."""
+    body = ""
+    if msg.is_multipart():
+        for part in msg.walk():
+            ct = part.get_content_type()
+            if ct == "text/plain":
+                try:
+                    payload = part.get_payload(decode=True)
+                    if payload:
+                        charset = part.get_content_charset() or 'utf-8'
+                        try:
+                            body += payload.decode(charset, errors='replace')
+                        except Exception:
+                            body += payload.decode('utf-8', errors='replace')
+                except Exception:
+                    pass
+    else:
+        ct = msg.get_content_type()
+        if ct == "text/plain":
+            try:
+                payload = msg.get_payload(decode=True)
+                if payload:
+                    charset = msg.get_content_charset() or 'utf-8'
+                    body = payload.decode(charset, errors='replace')
+            except Exception:
+                pass
+    return body[:100000] if body else None
+
+
+def _extract_attachments_static(msg) -> tuple[str | None, str | None]:
+    """Extract attachment filenames and text content."""
+    names = []
+    texts = []
+
+    for part in msg.walk():
+        content_disposition = part.get("Content-Disposition", "")
+        if "attachment" not in content_disposition:
+            if part.get_content_maintype() in ("text", "multipart"):
+                continue
+            if not part.get_filename():
+                continue
+
+        filename = part.get_filename()
+        if filename:
+            filename = _decode_header_value(filename)
+            names.append(filename)
+
+        payload = part.get_payload(decode=True)
+        if not payload:
+            continue
+
+        content_type = part.get_content_type().lower()
+        text = None
+
+        if content_type == "application/pdf":
+            text = _extract_pdf_text_static(payload)
+        elif content_type in (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ):
+            text = _extract_ooxml_text_static(payload, content_type)
+
+        if text:
+            texts.append(text)
+
+    attachment_names = ", ".join(names) if names else None
+    attachment_text = "\n\n".join(texts) if texts else None
+    return attachment_names, attachment_text
+
+
+def _extract_pdf_text_static(data: bytes, max_pages: int = 10) -> str | None:
+    """Extract text from PDF."""
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+        text_parts = []
+        for i, page in enumerate(doc):
+            if i >= max_pages:
+                break
+            text_parts.append(page.get_text())
+        doc.close()
+        text = "\n".join(text_parts).strip()
+        return text[:50000] if text else None
+    except Exception:
+        return None
+
+
+def _extract_ooxml_text_static(data: bytes, content_type: str) -> str | None:
+    """Extract text from Office Open XML files."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+
+        if "wordprocessingml" in content_type:
+            if "word/document.xml" in zf.namelist():
+                xml = zf.read("word/document.xml").decode("utf-8", errors="replace")
+                text = re.sub(r'<[^>]+>', ' ', xml)
+                text = re.sub(r'\s+', ' ', text).strip()
+                zf.close()
+                return text[:50000] if text else None
+
+        elif "spreadsheetml" in content_type:
+            if "xl/sharedStrings.xml" in zf.namelist():
+                xml = zf.read("xl/sharedStrings.xml").decode("utf-8", errors="replace")
+                text = re.sub(r'<[^>]+>', ' ', xml)
+                text = re.sub(r'\s+', ' ', text).strip()
+                zf.close()
+                return text[:50000] if text else None
+
+        elif "presentationml" in content_type:
+            texts = []
+            for name in sorted(zf.namelist()):
+                if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
+                    xml = zf.read(name).decode("utf-8", errors="replace")
+                    text = re.sub(r'<[^>]+>', ' ', xml)
+                    text = re.sub(r'\s+', ' ', text).strip()
+                    texts.append(text)
+                    if len(texts) >= 20:
+                        break
+            zf.close()
+            combined = "\n".join(texts)
+            return combined[:50000] if combined else None
+
+        zf.close()
+        return None
+    except Exception:
+        return None
 
 
 @dataclass
@@ -415,15 +673,23 @@ class FileIndex:
         self.conn.execute("DELETE FROM index_meta")
         self.conn.commit()
 
-    def rebuild(self, progress_callback=None) -> tuple[int, int, int]:
+    def rebuild(
+        self,
+        progress_callback=None,
+        workers: int | None = None,
+    ) -> tuple[int, int, int]:
         """Rebuild entire index from scratch.
 
         Args:
             progress_callback: Optional callback(current, total) for progress
+            workers: Number of parallel workers (default: CPU count - 1, use 1 for serial)
 
         Returns:
             (indexed_count, skipped_count, error_count)
         """
+        if workers is None:
+            workers = DEFAULT_WORKERS
+
         # Clear existing
         self.clear()
 
@@ -442,18 +708,41 @@ class FileIndex:
         skipped = 0
         errors = 0
 
-        for i, eml_path in enumerate(eml_files):
-            if progress_callback:
-                progress_callback(i, total)
+        if workers <= 1:
+            # Serial mode
+            for i, eml_path in enumerate(eml_files):
+                if progress_callback:
+                    progress_callback(i, total)
+                try:
+                    result = self._index_file(eml_path)
+                    if result:
+                        indexed += 1
+                    else:
+                        skipped += 1
+                except Exception:
+                    errors += 1
+        else:
+            # Parallel mode: parse files in parallel, insert serially
+            args = [(p, self._root) for p in eml_files]
+            completed = 0
 
-            try:
-                result = self._index_file(eml_path)
-                if result:
-                    indexed += 1
-                else:
-                    skipped += 1
-            except Exception:
-                errors += 1
+            with ProcessPoolExecutor(max_workers=workers) as executor:
+                futures = {executor.submit(_parse_eml_file, arg): arg for arg in args}
+
+                for future in as_completed(futures):
+                    completed += 1
+                    if progress_callback:
+                        progress_callback(completed, total)
+
+                    try:
+                        data = future.result()
+                        if data is None:
+                            skipped += 1
+                        else:
+                            self.add_file(**data)
+                            indexed += 1
+                    except Exception:
+                        errors += 1
 
         self.conn.commit()
 
