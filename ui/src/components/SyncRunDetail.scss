@@ -124,8 +124,12 @@
         }
 
         &.active {
-          background: var(--color-surface);
-          outline: 2px solid var(--color-primary);
+          background: var(--color-primary);
+          border-radius: 8px;
+
+          .value, .label {
+            color: white;
+          }
         }
 
         .value {
