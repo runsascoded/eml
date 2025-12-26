@@ -632,22 +632,27 @@ def api_sync_run_detail(run_id: int, message_status: str | None = None, limit: i
         message_total = db.count_run_messages(run_id, result=message_status)
 
     # Enrich messages with subject/date/size from index.db
-    path_to_index: dict[str, IndexedFile] = {}
-    paths_to_lookup = [m.path for m in messages if m.path]
-    if paths_to_lookup:
-        with get_index_db(root) as index_db:
-            for path in paths_to_lookup:
-                info = index_db.get_by_path(path)
-                if info:
-                    path_to_index[path] = info
+    # Look up by path first, then by message_id for failed/skipped without path
+    msg_to_index: dict[tuple, IndexedFile] = {}
+    with get_index_db(root) as index_db:
+        for m in messages:
+            info = None
+            if m.path:
+                info = index_db.get_by_path(m.path)
+            if not info and m.message_id:
+                info = index_db.get_by_message_id(m.message_id)
+            if info:
+                msg_to_index[(m.uid, m.message_id)] = info
 
     def enrich_message(m):
-        info = path_to_index.get(m.path) if m.path else None
+        info = msg_to_index.get((m.uid, m.message_id))
+        # Use path from index.db if we found it by message_id but didn't have it in sync record
+        path = m.path or (info.path if info else None)
         return {
             "uid": m.uid,
             "result": m.result,
             "message_id": m.message_id,
-            "path": m.path,
+            "path": path,
             "content_hash": m.content_hash[:16] + "..." if m.content_hash else None,
             "error": m.error,
             "recorded_at": m.recorded_at.isoformat() if m.recorded_at else None,
