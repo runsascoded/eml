@@ -685,7 +685,9 @@ def pull(
     console = Console()
 
     try:
+        echo("Connecting to IMAP server...", nl=False)
         client.connect(src_user, src_password)
+        echo(" done")
 
         if has_cfg:
             layout = get_storage_layout(root) if not dry_run else None
@@ -706,11 +708,12 @@ def pull(
             folders_to_pull = list(folder)
         else:
             # No -f: pull all selectable folders
+            echo("Listing folders...", nl=False)
             folders_to_pull = []
             for flags, _, name, count in client.list_folders():
                 if "\\Noselect" not in flags:
                     folders_to_pull.append(name)
-            echo(f"Found {len(folders_to_pull)} folders to sync")
+            echo(f" found {len(folders_to_pull)} folders")
 
         # Track totals across all folders
         totals_lock = threading.Lock()

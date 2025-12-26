@@ -618,7 +618,9 @@ def push(
         created_folders = set()
 
         if not dry_run:
+            echo("Connecting to IMAP server...", nl=False)
             client.connect(dst_user, dst_password)
+            echo(" done")
 
         # Write push status file
         if has_cfg and not dry_run:
