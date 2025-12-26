@@ -124,12 +124,9 @@
         }
 
         &.active {
-          background: var(--color-primary);
-          border-radius: 8px;
-
-          .value, .label {
-            color: white;
-          }
+          border-bottom: 3px solid var(--color-primary);
+          border-radius: 0;
+          margin-bottom: -3px;
         }
 
         .value {
@@ -141,6 +138,10 @@
         .label {
           font-size: 0.8rem;
           color: var(--color-text-muted);
+        }
+
+        &.all .value {
+          color: var(--color-text);
         }
 
         &.new .value {
@@ -171,43 +172,8 @@
   }
 
   .messages-section {
-    .messages-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+    h2 {
       margin-bottom: 16px;
-      flex-wrap: wrap;
-      gap: 12px;
-
-      h2 {
-        margin: 0;
-      }
-    }
-
-    .filter-buttons {
-      display: flex;
-      gap: 4px;
-
-      button {
-        padding: 4px 12px;
-        border: 1px solid var(--color-border);
-        border-radius: 4px;
-        background: var(--color-surface);
-        color: var(--color-text);
-        cursor: pointer;
-        font-size: 0.85rem;
-        transition: all 0.15s ease;
-
-        &:hover {
-          background: var(--color-border);
-        }
-
-        &.active {
-          background: var(--color-primary);
-          border-color: var(--color-primary);
-          color: white;
-        }
-      }
     }
 
     .empty {

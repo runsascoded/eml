@@ -174,15 +174,19 @@ export function SyncRunDetail() {
         </div>
 
         <div className="stats-bar">
-          <button className={`stat ${run.operation === 'push' ? 'pushed' : 'new'} ${filter === 'fetched' ? 'active' : ''}`} onClick={() => handleFilterChange(filter === 'fetched' ? 'all' : 'fetched')}>
+          <button className={`stat all ${filter === 'all' ? 'active' : ''}`} onClick={() => handleFilterChange('all')}>
+            <span className="value">{run.total}</span>
+            <span className="label">All</span>
+          </button>
+          <button className={`stat ${run.operation === 'push' ? 'pushed' : 'new'} ${filter === 'fetched' ? 'active' : ''}`} onClick={() => handleFilterChange('fetched')}>
             <span className="value">{run.fetched}</span>
             <span className="label">{run.operation === 'push' ? 'Pushed' : 'New'}</span>
           </button>
-          <button className={`stat skipped ${filter === 'skipped' ? 'active' : ''}`} onClick={() => handleFilterChange(filter === 'skipped' ? 'all' : 'skipped')}>
+          <button className={`stat skipped ${filter === 'skipped' ? 'active' : ''}`} onClick={() => handleFilterChange('skipped')}>
             <span className="value">{run.skipped}</span>
             <span className="label">Skipped</span>
           </button>
-          <button className={`stat failed ${filter === 'failed' ? 'active' : ''}`} onClick={() => handleFilterChange(filter === 'failed' ? 'all' : 'failed')}>
+          <button className={`stat failed ${filter === 'failed' ? 'active' : ''}`} onClick={() => handleFilterChange('failed')}>
             <span className="value">{run.failed}</span>
             <span className="label">Failed</span>
           </button>
@@ -196,27 +200,7 @@ export function SyncRunDetail() {
       </section>
 
       <section className="messages-section">
-        <div className="messages-header">
-          <h2>Messages ({total.toLocaleString()}{filter !== 'all' ? ` ${filter}` : ''})</h2>
-          <div className="filter-buttons">
-            <button
-              className={filter === 'all' ? 'active' : ''}
-              onClick={() => handleFilterChange('all')}
-            >All</button>
-            <button
-              className={filter === 'fetched' ? 'active' : ''}
-              onClick={() => handleFilterChange('fetched')}
-            >{run.operation === 'push' ? 'Pushed' : 'New'}</button>
-            <button
-              className={filter === 'skipped' ? 'active' : ''}
-              onClick={() => handleFilterChange('skipped')}
-            >Skipped</button>
-            <button
-              className={filter === 'failed' ? 'active' : ''}
-              onClick={() => handleFilterChange('failed')}
-            >Failed</button>
-          </div>
-        </div>
+        <h2>Messages ({total.toLocaleString()}{filter !== 'all' ? ` ${filter}` : ''})</h2>
         {messages.length === 0 ? (
           <p className="empty">
             {filter === 'all'
