@@ -25,7 +25,6 @@ dependencies = [
     "flask>=3.1.2",
     "humanize>=4.14.0",
     "pillow>=10.0.0",
-    "pyarrow>=19.0.0",
     "pymupdf>=1.25.0",
     "python-dotenv>=1.0",
     "pyyaml>=6.0",

@@ -1,19 +1,15 @@
-"""Critical UID tracking database.
+"""UID tracking database.
 
 This module provides the UidsDB class for tracking which UIDs have been
-pulled from IMAP servers. This data is CRITICAL for incremental pulls:
-- Without it, we don't know which UIDs to skip on incremental pulls
-- Losing it means re-pulling everything (expensive, slow)
+pulled from IMAP servers. This data enables incremental pulls:
+- Without it, we don't know which UIDs to skip
+- If lost, can be reconstructed from server + local files (see `eml rebuild-uids`)
 
-The critical data is Git-tracked as uids.parquet (~2.3MB).
-The SQLite database (uids.db) is auto-rebuilt from parquet when needed.
-
-The actual email metadata (subject, from, to, threading, FTS) is stored
-separately in index.db (regenerable from .eml files).
+Unlike index.db (derived from local .eml files), uids.db tracks server state.
+It's a cache that speeds up incremental pulls but isn't the source of truth.
 """
 
 import sqlite3
-import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -62,51 +58,12 @@ class UidsDB:
         return self._db_path
 
     def connect(self) -> None:
-        """Open database connection, rebuilding from parquet if needed."""
+        """Open database connection."""
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Check if we need to rebuild from parquet
-        if self._needs_rebuild_from_parquet():
-            self._rebuild_from_parquet()
-
         self._conn = sqlite3.connect(self._db_path, timeout=30.0)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._create_schema()
-
-    def _needs_rebuild_from_parquet(self) -> bool:
-        """Check if uids.db needs to be rebuilt from parquet.
-
-        Rebuild is needed if:
-        1. parquet exists AND
-        2. (db doesn't exist OR parquet is newer than db)
-        """
-        from .parquet import UIDS_PARQUET
-
-        parquet_path = self._eml_dir / UIDS_PARQUET
-
-        if not parquet_path.exists():
-            return False
-
-        if not self._db_path.exists():
-            return True
-
-        # Compare mtimes - rebuild if parquet is newer
-        return parquet_path.stat().st_mtime > self._db_path.stat().st_mtime
-
-    def _rebuild_from_parquet(self) -> None:
-        """Rebuild uids.db from parquet file."""
-        from .parquet import UIDS_PARQUET, import_uids_from_parquet
-
-        parquet_path = self._eml_dir / UIDS_PARQUET
-        print(f"Rebuilding {UIDS_DB} from {parquet_path.name}...", file=sys.stderr)
-
-        # Remove existing db if present
-        if self._db_path.exists():
-            self._db_path.unlink()
-
-        count = import_uids_from_parquet(self._eml_dir, parquet_path)
-        print(f"Imported {count:,} UIDs from parquet", file=sys.stderr)
 
     def disconnect(self) -> None:
         """Close database connection."""

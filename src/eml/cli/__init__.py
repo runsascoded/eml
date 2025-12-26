@@ -22,9 +22,9 @@ from .attachments import attachments
 from .index_cmds import fsck, index, uids
 from .migrate_db import rebuild_index
 from .misc import convert, folders, init, ingest, ls, tags
-from .parquet_cmds import export_uids, import_uids, uids_stats
 from .pull import pull
 from .push import push
+from .rebuild_uids import rebuild_uids
 from .status import stats, status, web
 from .sync_uids import sync_uids
 
@@ -67,10 +67,8 @@ main.add_command(tags)
 main.add_command(uids)
 main.add_command(web)
 main.add_command(rebuild_index)
+main.add_command(rebuild_uids)
 main.add_command(sync_uids)
-main.add_command(export_uids)
-main.add_command(import_uids)
-main.add_command(uids_stats)
 
 
 # Export for convenience
@@ -79,10 +77,8 @@ __all__ = [
     'account',
     'attachments',
     'convert',
-    'export_uids',
     'folders',
     'fsck',
-    'import_uids',
     'index',
     'ingest',
     'init',
@@ -90,11 +86,11 @@ __all__ = [
     'pull',
     'push',
     'rebuild_index',
+    'rebuild_uids',
     'stats',
     'status',
     'sync_uids',
     'tags',
     'uids',
-    'uids_stats',
     'web',
 ]

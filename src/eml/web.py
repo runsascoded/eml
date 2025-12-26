@@ -141,13 +141,13 @@ def api_health():
             "fix": "Run: eml rebuild-index",
         })
 
-    # Check uids.db and parquet
+    # Check uids.db
     uids_db = eml_dir / "uids.db"
-    uids_parquet = eml_dir / "uids.parquet"
-    if uids_parquet.exists() and not uids_db.exists():
+    if not uids_db.exists():
         warnings.append({
-            "type": "uids_pending_rebuild",
-            "message": "uids.db will auto-rebuild from parquet on next access",
+            "type": "missing_uids_db",
+            "message": "uids.db not found (needed for incremental pulls)",
+            "fix": "Run: eml rebuild-uids",
         })
 
     return {
@@ -157,7 +157,6 @@ def api_health():
         "databases": {
             "index_db": {"exists": index_db.exists(), "size": index_db.stat().st_size if index_db.exists() else 0},
             "uids_db": {"exists": uids_db.exists(), "size": uids_db.stat().st_size if uids_db.exists() else 0},
-            "uids_parquet": {"exists": uids_parquet.exists(), "size": uids_parquet.stat().st_size if uids_parquet.exists() else 0},
         },
     }
 
