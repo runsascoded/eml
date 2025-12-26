@@ -806,19 +806,11 @@ def push(
                         if limit:
                             unpushed = unpushed[:limit]
 
-                        # For dry-run, return lightweight objects (don't parse files)
-                        if dry_run:
-                            from types import SimpleNamespace
-                            return [SimpleNamespace(message_id=mid, path=root / p, raw=b"", date=None, subject="")
-                                    for mid, p in unpushed]
-
-                        # For real push, parse the files we need
-                        messages = []
-                        for mid, path in unpushed:
-                            msg = layout._parse_eml(root / path)
-                            if msg:
-                                messages.append(msg)
-                        return messages
+                        # Return lightweight objects - defer file parsing to batch workers
+                        # This makes scanning O(1) instead of O(n) file reads
+                        from types import SimpleNamespace
+                        return [SimpleNamespace(message_id=mid, path=root / p, raw=None, date=None, subject="")
+                                for mid, p in unpushed]
 
                     # Fallback: parse all files (slow)
                     messages = []
@@ -837,6 +829,16 @@ def push(
                     """Push a single message. Returns (result_type, error_msg)."""
                     if dry_run:
                         return "pushed", None
+
+                    # Lazy load: parse file if not already parsed
+                    if msg.raw is None:
+                        parsed = layout._parse_eml(msg.path)
+                        if not parsed:
+                            return "failed", f"Could not parse {msg.path}"
+                        msg.raw = parsed.raw
+                        msg.date = parsed.date
+                        msg.subject = parsed.subject
+                        msg.message_id = parsed.message_id
 
                     msg_size = len(msg.raw)
 
