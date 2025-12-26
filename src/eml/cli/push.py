@@ -733,7 +733,13 @@ def push(
                             if fp["completed"] >= fp["total_batches"]:
                                 continue  # Already in completed_folders
                             total_msgs = fp["total_msgs"]
+                            # Include completed batch progress
                             done_msgs = fp["pushed"] + fp["skipped"] + fp["failed"]
+                            # Add in-flight progress from active workers on this folder
+                            with state_lock:
+                                for ws in worker_states:
+                                    if ws.folder == folder_name and ws.status == "pushing":
+                                        done_msgs += ws.progress
                             pct = done_msgs * 100 // total_msgs if total_msgs else 0
                             bar_len = 20
                             filled = pct * bar_len // 100
