@@ -8,6 +8,7 @@ import hashlib
 import io
 from pathlib import Path
 
+import fitz  # PyMuPDF
 from PIL import Image
 
 THUMBNAIL_SIZE = (200, 200)
@@ -22,6 +23,10 @@ SUPPORTED_IMAGE_TYPES = {
     "image/webp",
     "image/bmp",
     "image/tiff",
+}
+
+SUPPORTED_PDF_TYPES = {
+    "application/pdf",
 }
 
 
@@ -45,10 +50,11 @@ def get_thumbnail_path(eml_dir: Path, content_hash: str) -> Path:
 
 def is_supported_type(content_type: str) -> bool:
     """Check if we can generate a thumbnail for this content type."""
-    return content_type.lower() in SUPPORTED_IMAGE_TYPES
+    ct = content_type.lower()
+    return ct in SUPPORTED_IMAGE_TYPES or ct in SUPPORTED_PDF_TYPES
 
 
-def generate_thumbnail(image_data: bytes) -> bytes | None:
+def generate_image_thumbnail(image_data: bytes) -> bytes | None:
     """Generate a thumbnail from image data.
 
     Args:
@@ -81,6 +87,38 @@ def generate_thumbnail(image_data: bytes) -> bytes | None:
         return None
 
 
+def generate_pdf_thumbnail(pdf_data: bytes) -> bytes | None:
+    """Generate a thumbnail from PDF first page.
+
+    Args:
+        pdf_data: Raw PDF bytes
+
+    Returns:
+        WebP thumbnail bytes, or None if generation fails
+    """
+    try:
+        doc = fitz.open(stream=pdf_data, filetype="pdf")
+        if doc.page_count == 0:
+            doc.close()
+            return None
+
+        # Render first page
+        page = doc[0]
+        # Scale to fit thumbnail size while maintaining aspect ratio
+        zoom = min(THUMBNAIL_SIZE[0] / page.rect.width, THUMBNAIL_SIZE[1] / page.rect.height)
+        mat = fitz.Matrix(zoom, zoom)
+        pix = page.get_pixmap(matrix=mat, alpha=False)
+        doc.close()
+
+        # Convert to PIL Image then to WebP
+        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        output = io.BytesIO()
+        img.save(output, format=THUMBNAIL_FORMAT, quality=THUMBNAIL_QUALITY)
+        return output.getvalue()
+    except Exception:
+        return None
+
+
 def get_or_create_thumbnail(
     eml_dir: Path,
     content_type: str,
@@ -99,7 +137,8 @@ def get_or_create_thumbnail(
     Returns:
         (thumbnail_bytes, was_cached) - thumbnail bytes and whether it was from cache
     """
-    if not is_supported_type(content_type):
+    ct = content_type.lower()
+    if not is_supported_type(ct):
         return None, False
 
     att_hash = attachment_content_hash(attachment_data)
@@ -112,8 +151,12 @@ def get_or_create_thumbnail(
         except Exception:
             pass
 
-    # Generate thumbnail
-    thumb_data = generate_thumbnail(attachment_data)
+    # Generate thumbnail based on content type
+    if ct in SUPPORTED_PDF_TYPES:
+        thumb_data = generate_pdf_thumbnail(attachment_data)
+    else:
+        thumb_data = generate_image_thumbnail(attachment_data)
+
     if thumb_data is None:
         return None, False
 
