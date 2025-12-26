@@ -172,8 +172,35 @@
   }
 
   .messages-section {
-    h2 {
+    .messages-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       margin-bottom: 16px;
+      gap: 16px;
+
+      h2 {
+        margin: 0;
+      }
+
+      .search-input {
+        padding: 8px 12px;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: var(--color-surface);
+        color: var(--color-text);
+        font-size: 0.9rem;
+        width: 280px;
+
+        &::placeholder {
+          color: var(--color-text-muted);
+        }
+
+        &:focus {
+          outline: none;
+          border-color: var(--color-primary);
+        }
+      }
     }
 
     .empty {
@@ -198,11 +225,20 @@
         font-size: 0.85rem;
         text-transform: uppercase;
         color: var(--color-text-muted);
+
+        &.sortable {
+          cursor: pointer;
+          user-select: none;
+
+          &:hover {
+            color: var(--color-text);
+          }
+        }
       }
 
       .uid {
         font-family: monospace;
-        width: 100px;
+        width: 70px;
 
         a {
           color: var(--color-primary);
@@ -215,42 +251,63 @@
       }
 
       .status {
-        width: 100px;
+        width: 80px;
       }
 
-      .time {
-        width: 80px;
+      .size {
+        width: 70px;
         font-family: monospace;
-        font-size: 0.8rem;
-        color: var(--color-text-muted);
+        font-size: 0.85rem;
+        text-align: right;
+      }
+
+      .date {
+        width: 100px;
+        font-size: 0.85rem;
         white-space: nowrap;
       }
 
-      .path {
+      .subject {
+        max-width: 300px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
         a {
           color: var(--color-primary);
           text-decoration: none;
-          word-break: break-all;
 
           &:hover {
             text-decoration: underline;
           }
         }
 
-        .no-path {
+        .no-subject {
           color: var(--color-text-muted);
         }
+      }
+
+      .error-path {
+        font-size: 0.85rem;
 
         .error-text {
           color: var(--color-error);
-          font-size: 0.85rem;
           word-break: break-all;
         }
 
         .skip-text {
           color: var(--color-text-muted);
-          font-size: 0.85rem;
           word-break: break-all;
+        }
+
+        .path-text {
+          color: var(--color-text-muted);
+          font-family: monospace;
+          font-size: 0.8rem;
+        }
+
+        .no-path {
+          color: var(--color-text-muted);
         }
       }
 

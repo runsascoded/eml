@@ -6,6 +6,8 @@ import { useSyncRunDetail } from '../hooks/useApi'
 import './SyncRunDetail.scss'
 
 type ResultFilter = 'all' | 'fetched' | 'skipped' | 'failed'
+type SortField = 'uid' | 'result' | 'size' | 'date' | 'subject'
+type SortDir = 'asc' | 'desc'
 
 const PAGE_SIZE = 50
 
@@ -69,22 +71,25 @@ function formatDuration(startedAt: string, endedAt: string | null): string {
   return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`
 }
 
-function formatRelativeTime(iso: string | null): string {
+function formatSize(bytes: number | null): string {
+  if (bytes === null) return '-'
+  if (bytes < 1024) return `${bytes}B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
+}
+
+function formatMsgDate(iso: string | null): string {
   if (!iso) return '-'
   const date = new Date(iso)
-  const now = new Date()
-  const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000)
-
-  if (diffSec < 60) return `${diffSec}s ago`
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`
-  // For older, show time
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return date.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
 export function SyncRunDetail() {
   const { runId } = useParams<{ runId: string }>()
   const [showShortcuts, setShowShortcuts] = useState(false)
+  const [sortField, setSortField] = useState<SortField>('uid')
+  const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const [searchQuery, setSearchQuery] = useState('')
 
   // URL state for filter and page (short param names: t=type, p=page)
   const urlParams = useMemo(() => ({
@@ -103,6 +108,40 @@ export function SyncRunDetail() {
     offset,
   )
   const totalPages = Math.ceil(total / PAGE_SIZE)
+
+  // Client-side sorting and search filtering
+  const sortedMessages = useMemo(() => {
+    let filtered = messages
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase()
+      filtered = messages.filter((m) =>
+        (m.subject?.toLowerCase().includes(q)) ||
+        (m.error?.toLowerCase().includes(q)) ||
+        (m.path?.toLowerCase().includes(q)) ||
+        (m.from_addr?.toLowerCase().includes(q))
+      )
+    }
+    return [...filtered].sort((a, b) => {
+      let cmp = 0
+      switch (sortField) {
+        case 'uid': cmp = a.uid - b.uid; break
+        case 'size': cmp = (a.size || 0) - (b.size || 0); break
+        case 'date': cmp = (a.date || '').localeCompare(b.date || ''); break
+        case 'subject': cmp = (a.subject || '').localeCompare(b.subject || ''); break
+        case 'result': cmp = a.result.localeCompare(b.result); break
+      }
+      return sortDir === 'asc' ? cmp : -cmp
+    })
+  }, [messages, sortField, sortDir, searchQuery])
+
+  const toggleSort = useCallback((field: SortField) => {
+    if (sortField === field) {
+      setSortDir((d) => d === 'asc' ? 'desc' : 'asc')
+    } else {
+      setSortField(field)
+      setSortDir('asc')
+    }
+  }, [sortField])
 
   const handleFilterChange = useCallback((newFilter: ResultFilter) => {
     setValues({ t: newFilter, p: 0 })
@@ -231,25 +270,48 @@ export function SyncRunDetail() {
       </section>
 
       <section className="messages-section">
-        <h2>Messages ({total.toLocaleString()}{filter !== 'all' ? ` ${filter}` : ''})</h2>
-        {messages.length === 0 ? (
+        <div className="messages-header">
+          <h2>Messages ({total.toLocaleString()}{filter !== 'all' ? ` ${filter}` : ''})</h2>
+          <input
+            type="text"
+            className="search-input"
+            placeholder="Search subject, error, path..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        {sortedMessages.length === 0 ? (
           <p className="empty">
-            {filter === 'all'
-              ? 'No messages recorded for this sync run'
-              : `No ${filter} messages`}
+            {searchQuery
+              ? `No messages matching "${searchQuery}"`
+              : filter === 'all'
+                ? 'No messages recorded for this sync run'
+                : `No ${filter} messages`}
           </p>
         ) : (
           <table className="messages-table">
             <thead>
               <tr>
-                <th>UID</th>
-                <th>Result</th>
-                <th>Time</th>
-                <th>Path / Error</th>
+                <th className="sortable" onClick={() => toggleSort('uid')}>
+                  UID {sortField === 'uid' && (sortDir === 'asc' ? '↑' : '↓')}
+                </th>
+                <th className="sortable" onClick={() => toggleSort('result')}>
+                  Result {sortField === 'result' && (sortDir === 'asc' ? '↑' : '↓')}
+                </th>
+                <th className="sortable" onClick={() => toggleSort('size')}>
+                  Size {sortField === 'size' && (sortDir === 'asc' ? '↑' : '↓')}
+                </th>
+                <th className="sortable" onClick={() => toggleSort('date')}>
+                  Date {sortField === 'date' && (sortDir === 'asc' ? '↑' : '↓')}
+                </th>
+                <th className="sortable" onClick={() => toggleSort('subject')}>
+                  Subject {sortField === 'subject' && (sortDir === 'asc' ? '↑' : '↓')}
+                </th>
+                <th>Error / Path</th>
               </tr>
             </thead>
             <tbody>
-              {messages.map((m) => (
+              {sortedMessages.map((m) => (
                 <tr key={m.uid} className={`status-${m.result}`}>
                   <td className="uid">
                     {m.path ? (
@@ -265,14 +327,26 @@ export function SyncRunDetail() {
                       {m.result}
                     </span>
                   </td>
-                  <td className="time" title={m.recorded_at || undefined}>
-                    {formatRelativeTime(m.recorded_at)}
+                  <td className="size">{formatSize(m.size)}</td>
+                  <td className="date" title={m.date || undefined}>{formatMsgDate(m.date)}</td>
+                  <td className="subject" title={m.subject || undefined}>
+                    {m.subject ? (
+                      m.path ? (
+                        <Link to={`/email/${m.path}`}>{m.subject}</Link>
+                      ) : m.message_id ? (
+                        <Link to={`/thread/${m.message_id}`}>{m.subject}</Link>
+                      ) : (
+                        m.subject
+                      )
+                    ) : (
+                      <span className="no-subject">-</span>
+                    )}
                   </td>
-                  <td className="path">
+                  <td className="error-path">
                     {m.error ? (
                       <span className={m.result === 'failed' ? 'error-text' : 'skip-text'}>{m.error}</span>
                     ) : m.path ? (
-                      <Link to={`/email/${m.path}`}>{m.path}</Link>
+                      <span className="path-text">{m.path}</span>
                     ) : (
                       <span className="no-path">-</span>
                     )}

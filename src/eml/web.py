@@ -630,35 +630,50 @@ def api_sync_run_detail(run_id: int, message_status: str | None = None, limit: i
         messages = db.get_run_messages(run_id, result=message_status, limit=limit, offset=offset)
         message_total = db.count_run_messages(run_id, result=message_status)
 
+    # Enrich messages with subject/date/size from index.db
+    path_to_index: dict[str, IndexedFile] = {}
+    paths_to_lookup = [m.path for m in messages if m.path]
+    if paths_to_lookup:
+        with get_index_db(root) as index_db:
+            for path in paths_to_lookup:
+                info = index_db.get_by_path(path)
+                if info:
+                    path_to_index[path] = info
+
+    def enrich_message(m):
+        info = path_to_index.get(m.path) if m.path else None
         return {
-            "run": {
-                "id": run.id,
-                "operation": run.operation,
-                "account": run.account,
-                "folder": run.folder,
-                "started_at": run.started_at.isoformat(),
-                "ended_at": run.ended_at.isoformat() if run.ended_at else None,
-                "status": run.status,
-                "total": run.total,
-                "fetched": run.fetched,
-                "skipped": run.skipped,
-                "failed": run.failed,
-                "error_message": run.error_message,
-            },
-            "messages": [
-                {
-                    "uid": m.uid,
-                    "result": m.result,
-                    "message_id": m.message_id,
-                    "path": m.path,
-                    "content_hash": m.content_hash[:16] + "..." if m.content_hash else None,
-                    "error": m.error,
-                    "recorded_at": m.recorded_at.isoformat() if m.recorded_at else None,
-                }
-                for m in messages
-            ],
-            "message_total": message_total,
+            "uid": m.uid,
+            "result": m.result,
+            "message_id": m.message_id,
+            "path": m.path,
+            "content_hash": m.content_hash[:16] + "..." if m.content_hash else None,
+            "error": m.error,
+            "recorded_at": m.recorded_at.isoformat() if m.recorded_at else None,
+            "subject": info.subject if info else None,
+            "date": info.date.isoformat() if info and info.date else None,
+            "size": info.size if info else None,
+            "from_addr": info.from_addr if info else None,
         }
+
+    return {
+        "run": {
+            "id": run.id,
+            "operation": run.operation,
+            "account": run.account,
+            "folder": run.folder,
+            "started_at": run.started_at.isoformat(),
+            "ended_at": run.ended_at.isoformat() if run.ended_at else None,
+            "status": run.status,
+            "total": run.total,
+            "fetched": run.fetched,
+            "skipped": run.skipped,
+            "failed": run.failed,
+            "error_message": run.error_message,
+        },
+        "messages": [enrich_message(m) for m in messages],
+        "message_total": message_total,
+    }
 
 
 @app.get("/api/folder/{account}/{folder}")

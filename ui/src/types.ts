@@ -106,12 +106,17 @@ export interface SyncRun {
 
 export interface SyncRunMessage {
   uid: number
-  result: string  // 'fetched', 'skipped', 'failed'
+  result: string  // 'fetched', 'skipped', 'failed', 'pushed'
   message_id: string | null
   path: string | null
   content_hash: string | null
   error: string | null
   recorded_at: string | null
+  // Enriched fields from index.db
+  subject: string | null
+  date: string | null
+  size: number | null
+  from_addr: string | null
 }
 
 export interface FolderDetail {
