@@ -402,11 +402,15 @@
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
       }
 
-      &.image .attachment-preview {
-        width: 100%;
-        height: 100px;
-        object-fit: cover;
-        background: var(--bg-primary);
+      &.image {
+        // Container gets the loading background
+        .attachment-preview {
+          width: 100%;
+          height: 100px;
+          object-fit: cover;
+          // Visible loading placeholder
+          background: var(--bg-tertiary) url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%236b7280" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>') center center no-repeat;
+        }
       }
 
       .attachment-icon {
@@ -429,11 +433,6 @@
         &.video {
           background: #dbeafe;
           color: #2563eb;
-          font-size: 2rem;
-        }
-
-        &.image-large {
-          background: #f0fdf4;
           font-size: 2rem;
         }
       }

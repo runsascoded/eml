@@ -26,6 +26,7 @@ import uvicorn
 from .config import get_eml_root, load_config
 from .index import FileIndex, IndexedFile
 from .syncs import get_syncs_db
+from .thumbnails import get_or_create_thumbnail, is_supported_type
 from .uids import get_uids_db
 
 
@@ -572,6 +573,66 @@ def api_attachment(path: str, filename: str):
                             "Content-Disposition": f"inline; filename*=UTF-8''{encoded_filename}",
                         },
                     )
+
+    return JSONResponse({"error": f"Attachment not found: {filename}"}, status_code=404)
+
+
+@app.get("/api/thumbnail/{path:path}/{filename}")
+def api_thumbnail(path: str, filename: str):
+    """Get a thumbnail for an email attachment.
+
+    Thumbnails are generated on-demand and cached by attachment content hash
+    in .eml/thumbnails/. Identical attachments across emails share thumbnails.
+    Returns WebP image for supported types, 404 for unsupported types.
+    """
+    root = get_root()
+    eml_path = root / path
+    if not eml_path.exists():
+        return JSONResponse({"error": f"Email not found: {path}"}, status_code=404)
+
+    with open(eml_path, "rb") as f:
+        msg = email.message_from_binary_file(f, policy=policy.default)
+
+    # Find the attachment
+    if msg.is_multipart():
+        for part in msg.walk():
+            part_filename = part.get_filename()
+            if part_filename == filename:
+                content_type = part.get_content_type()
+
+                # Check if we support this type
+                if not is_supported_type(content_type):
+                    return JSONResponse(
+                        {"error": f"Unsupported type for thumbnails: {content_type}"},
+                        status_code=404,
+                    )
+
+                payload = part.get_payload(decode=True)
+                if not payload:
+                    return JSONResponse({"error": "Empty attachment"}, status_code=404)
+
+                # Get or generate thumbnail (cached by attachment content hash)
+                eml_dir = root / ".eml"
+                thumb_data, was_cached = get_or_create_thumbnail(
+                    eml_dir=eml_dir,
+                    content_type=content_type,
+                    attachment_data=payload,
+                )
+
+                if thumb_data is None:
+                    return JSONResponse(
+                        {"error": "Failed to generate thumbnail"},
+                        status_code=500,
+                    )
+
+                return Response(
+                    content=thumb_data,
+                    media_type="image/webp",
+                    headers={
+                        "Cache-Control": "public, max-age=31536000, immutable",
+                        "X-Thumbnail-Cached": "true" if was_cached else "false",
+                    },
+                )
 
     return JSONResponse({"error": f"Attachment not found: {filename}"}, status_code=404)
 

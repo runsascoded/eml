@@ -301,11 +301,10 @@ export function EmailViewer() {
           <div className="attachment-grid">
             {email.attachments.map((att, i) => {
               const attachmentUrl = `/api/attachment/${email.path}/${encodeURIComponent(att.filename)}`
+              const thumbnailUrl = `/api/thumbnail/${email.path}/${encodeURIComponent(att.filename)}`
               const isImage = att.content_type.startsWith('image/')
               const isPdf = att.content_type === 'application/pdf'
               const isVideo = att.content_type.startsWith('video/')
-              // Only show image previews for smaller files (< 500KB) to avoid loading huge images
-              const showImagePreview = isImage && att.size < 500 * 1024
 
               return (
                 <a
@@ -313,18 +312,15 @@ export function EmailViewer() {
                   href={attachmentUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`attachment-item ${showImagePreview ? 'image' : ''}`}
+                  className={`attachment-item ${isImage ? 'image' : ''}`}
                 >
-                  {showImagePreview && (
+                  {isImage && (
                     <img
-                      src={attachmentUrl}
+                      src={thumbnailUrl}
                       alt={att.filename}
                       className="attachment-preview"
                       loading="lazy"
                     />
-                  )}
-                  {isImage && !showImagePreview && (
-                    <div className="attachment-icon image-large">🖼️</div>
                   )}
                   {isPdf && <div className="attachment-icon pdf">PDF</div>}
                   {isVideo && <div className="attachment-icon video">▶</div>}
