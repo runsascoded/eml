@@ -1,5 +1,46 @@
 @use '../styles/variables' as *;
 
+.recent-activity {
+  .filter-bar {
+    display: flex;
+    gap: 4px;
+    margin-bottom: $spacing-sm;
+    flex-wrap: wrap;
+
+    .filter-btn {
+      padding: 4px 10px;
+      border: 1px solid var(--border-color);
+      border-radius: $radius-sm;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-size: $font-size-xs;
+      transition: all 0.15s ease;
+
+      &:hover {
+        background: var(--bg-tertiary);
+      }
+
+      &.active {
+        border-bottom: 2px solid var(--accent);
+        color: var(--text-primary);
+      }
+
+      &.pushed.active {
+        border-bottom-color: #8b5cf6;
+      }
+
+      &.skipped.active {
+        border-bottom-color: var(--text-muted);
+      }
+
+      &.failed.active {
+        border-bottom-color: var(--error);
+      }
+    }
+  }
+}
+
 .recent-list {
   font-size: $font-size-sm;
   max-height: 600px;

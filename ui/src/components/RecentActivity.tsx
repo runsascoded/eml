@@ -1,12 +1,35 @@
+import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { PullActivity } from '../types'
 import './RecentActivity.scss'
+
+type FilterType = 'all' | 'pushed' | 'skipped' | 'failed'
 
 interface Props {
   pulls: PullActivity[]
 }
 
 export function RecentActivity({ pulls }: Props) {
+  const [filter, setFilter] = useState<FilterType>('all')
+
+  // Count by status
+  const counts = useMemo(() => {
+    const c = { pushed: 0, skipped: 0, failed: 0, other: 0 }
+    for (const p of pulls) {
+      if (p.status === 'pushed') c.pushed++
+      else if (p.status === 'skipped') c.skipped++
+      else if (p.status === 'failed') c.failed++
+      else c.other++
+    }
+    return c
+  }, [pulls])
+
+  // Filter pulls
+  const filtered = useMemo(() => {
+    if (filter === 'all') return pulls
+    return pulls.filter(p => p.status === filter)
+  }, [pulls, filter])
+
   if (pulls.length === 0) {
     return <div className="recent-list empty">No recent activity</div>
   }
@@ -34,8 +57,29 @@ export function RecentActivity({ pulls }: Props) {
   }
 
   return (
-    <div className="recent-list">
-      {pulls.map((p, i) => {
+    <div className="recent-activity">
+      <div className="filter-bar">
+        <button className={`filter-btn ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>
+          All ({pulls.length})
+        </button>
+        {counts.pushed > 0 && (
+          <button className={`filter-btn pushed ${filter === 'pushed' ? 'active' : ''}`} onClick={() => setFilter('pushed')}>
+            Pushed ({counts.pushed})
+          </button>
+        )}
+        {counts.skipped > 0 && (
+          <button className={`filter-btn skipped ${filter === 'skipped' ? 'active' : ''}`} onClick={() => setFilter('skipped')}>
+            Skipped ({counts.skipped})
+          </button>
+        )}
+        {counts.failed > 0 && (
+          <button className={`filter-btn failed ${filter === 'failed' ? 'active' : ''}`} onClick={() => setFilter('failed')}>
+            Failed ({counts.failed})
+          </button>
+        )}
+      </div>
+      <div className="recent-list">
+      {filtered.map((p, i) => {
         const itemClass = `recent-item ${p.status || 'new'}`
         const subject = p.subject || '(no subject)'
         const subjectTrunc = subject.length > 60 ? subject.slice(0, 60) + '...' : subject
@@ -60,6 +104,7 @@ export function RecentActivity({ pulls }: Props) {
           </div>
         )
       })}
+      </div>
     </div>
   )
 }
