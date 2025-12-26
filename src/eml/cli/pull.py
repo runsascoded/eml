@@ -22,7 +22,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from ..config import AccountConfig, PullFailure, find_eml_root, load_config, load_failures, save_failures, get_failures_path
+from ..config import AccountConfig, find_eml_root, load_config
 from ..imap import IMAPClient
 from ..index import FileIndex
 from ..layouts.path_template import content_hash
@@ -145,11 +145,6 @@ def pull_folder(
         if pulled_uids:
             echo(f"Already pulled: {len(pulled_uids):,} UIDs (from uids.db)")
 
-    # Load previous failures for this account/folder
-    failures = {}
-    if has_cfg and not dry_run:
-        failures = load_failures(account, src_folder, root)
-
     # Get UIDs to fetch - use cached server_uids if available and fresh
     cached_server_uids: set[int] = set()
     cache_is_fresh = False
@@ -167,12 +162,13 @@ def pull_folder(
 
     # Determine which UIDs to fetch
     if retry:
-        if not failures:
+        pending = syncs_db.get_pending_retries(account, src_folder) if syncs_db else []
+        if not pending:
             echo(style("No failures to retry", fg="yellow"))
             if uids_db:
                 uids_db.disconnect()
             return 0, 0, 0, False
-        uids = [str(uid).encode() for uid in sorted(failures.keys())]
+        uids = [str(uid).encode() for uid, _ in pending]
         echo(f"Retrying {len(uids)} failed UIDs")
     elif cached_server_uids and cache_is_fresh and not full:
         echo(f"Using cached server UIDs: {len(cached_server_uids):,}")
@@ -234,6 +230,7 @@ def pull_folder(
         atexit.register(clear_sync_status, root)
 
     # Locks for thread-safe access
+    failures: dict[int, Exception] = {}  # uid -> exception (for this run only)
     failures_lock = threading.Lock()
     file_index_lock = threading.Lock()
 
@@ -525,16 +522,6 @@ def pull_folder(
         syncs_db.update_sync_run(sync_run_id, fetched=fetched, skipped=skipped, failed=failed)
         syncs_db.end_sync_run(sync_run_id, run_status, error_msg)
 
-    # Save failures
-    if has_cfg and not dry_run:
-        failure_records = {}
-        for uid, exc in failures.items():
-            if hasattr(exc, 'error') and hasattr(exc, 'uid'):
-                failure_records[uid] = PullFailure(uid=uid, error=exc.error)
-            else:
-                failure_records[uid] = PullFailure(uid=uid, error=str(exc))
-        save_failures(account, src_folder, failure_records, root)
-
     # Print summary for this folder
     echo()
     if dry_run:
@@ -551,8 +538,6 @@ def pull_folder(
     if failed:
         echo(style(f"Failed: {failed}", fg="red"))
         if has_cfg and not dry_run:
-            failures_path = get_failures_path(account, src_folder, root)
-            echo(f"  Failures logged: {failures_path}")
             echo("  Retry with: eml pull " + account + " -f '" + src_folder + "' --retry")
     if aborted:
         echo(style("Note: Aborted due to connection issues. Retry later.", fg="yellow"))
@@ -851,7 +836,7 @@ def pull(
 
                 return Group(completed_table, "", active_table)
 
-            def scan_folder_for_uids(worker_client: IMAPClient, src_folder: str, worker_uids_db):
+            def scan_folder_for_uids(worker_client: IMAPClient, src_folder: str, worker_uids_db, worker_syncs_db):
                 """Scan folder and return (uids_to_fetch, uidvalidity). Does not fetch messages."""
                 # Normalize folder name
                 canonical_folder = worker_client.normalize_folder_name(src_folder)
@@ -879,8 +864,8 @@ def pull(
 
                 # Determine UIDs to fetch
                 if retry:
-                    loaded_failures = load_failures(account, folder_name, root) if has_cfg else {}
-                    uids = [str(uid).encode() for uid in sorted(loaded_failures.keys())]
+                    pending = worker_syncs_db.get_pending_retries(account, folder_name) if worker_syncs_db else []
+                    uids = [str(uid).encode() for uid, _ in pending]
                 elif cached_server_uids and cache_is_fresh and not full:
                     unpulled = cached_server_uids - pulled_uids
                     uids = [str(uid).encode() for uid in sorted(unpulled)]
@@ -1044,7 +1029,7 @@ def pull(
 
                             try:
                                 folder_name, uids, uidvalidity = scan_folder_for_uids(
-                                    worker_client, task.folder, worker_uids_db
+                                    worker_client, task.folder, worker_uids_db, worker_syncs_db
                                 )
                                 current_folder = folder_name
 
@@ -1201,15 +1186,6 @@ def pull(
 
                 for t in threads:
                     t.join()
-
-            # Save failures for each folder
-            if has_cfg and not dry_run:
-                for folder_name, folder_failures in failures.items():
-                    if folder_failures:
-                        failure_records = {}
-                        for uid, exc in folder_failures.items():
-                            failure_records[uid] = PullFailure(uid=uid, error=str(exc))
-                        save_failures(account, folder_name, failure_records, root)
 
         total_fetched = totals["fetched"]
         total_skipped = totals["skipped"]

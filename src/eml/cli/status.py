@@ -73,22 +73,20 @@ def status(color: bool, folder: tuple[str, ...]):
 
     total = len(files)
 
-    # Count failures (filter by folder if specified)
-    failures_dir = root / ".eml" / "failures"
+    # Count pending retries from syncs.db
     total_failures = 0
-    if failures_dir.exists():
-        for fail_file in failures_dir.glob("*.yaml"):
-            # Filter: filename is like y_Inbox.yaml - check if folder matches
-            if folder_filter:
-                file_folder = fail_file.stem.split('_', 1)[1] if '_' in fail_file.stem else ''
-                if file_folder not in folder_filter:
-                    continue
-            try:
-                for line in fail_file.read_text().splitlines():
-                    if line and line[0].isdigit():
-                        total_failures += 1
-            except Exception:
-                pass
+    try:
+        syncs_db = get_syncs_db(root)
+        syncs_db.connect()
+        if folder_filter:
+            # Sum pending retries for each specified folder
+            for f in folder_filter:
+                total_failures += syncs_db.count_pending_retries(folder=f)
+        else:
+            total_failures = syncs_db.count_pending_retries()
+        syncs_db.disconnect()
+    except Exception:
+        pass
 
     # Header
     folder_str = f" ({', '.join(folder)})" if folder else ""

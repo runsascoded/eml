@@ -14,8 +14,7 @@ Project structure:
 - `.eml/config.yaml` - accounts, credentials, layout setting
 - `.eml/index.db` - file index (derived, rebuilt via `eml index`)
 - `.eml/uids.db` - UID tracking (derived, rebuilt via `eml rebuild-uids`)
-- `.eml/syncs.db` - sync run history, progress, and pushed Message-IDs
-- `.eml/failures/<account>_<folder>.yaml` - failed UIDs for `--retry`
+- `.eml/syncs.db` - sync run history, progress, pushed Message-IDs, and pending retries
 - `INBOX/*.eml`, `Sent/*.eml`, etc. (tree layouts) or `.eml/msgs.db` (sqlite)
 
 ## Key Files

@@ -157,6 +157,10 @@ class SyncsDB:
             CREATE INDEX IF NOT EXISTS idx_sync_run_messages_result
                 ON sync_run_messages(run_id, result);
 
+            -- Index for pending retries query (find UIDs by result)
+            CREATE INDEX IF NOT EXISTS idx_sync_run_messages_uid_result
+                ON sync_run_messages(uid, result);
+
             -- Canonical tracking of pushed Message-IDs (replaces pushed/*.txt)
             CREATE TABLE IF NOT EXISTS pushed_ids (
                 message_id TEXT NOT NULL,
@@ -622,6 +626,82 @@ class SyncsDB:
 
         cur = self.conn.execute(f"""
             SELECT COUNT(*) FROM sync_run_messages {where}
+        """, params)
+        return cur.fetchone()[0]
+
+    def get_pending_retries(
+        self,
+        account: str,
+        folder: str,
+    ) -> list[tuple[int, str | None]]:
+        """Get UIDs that failed and haven't been successfully retried.
+
+        Returns UIDs where the most recent sync result was 'failed'.
+
+        Args:
+            account: Account name
+            folder: Folder name
+
+        Returns:
+            List of (uid, error) tuples for pending retries
+        """
+        cur = self.conn.execute("""
+            SELECT m.uid, m.error
+            FROM sync_run_messages m
+            JOIN sync_runs r ON m.run_id = r.id
+            WHERE r.account = ? AND r.folder = ?
+              AND m.result = 'failed'
+              AND NOT EXISTS (
+                SELECT 1 FROM sync_run_messages m2
+                JOIN sync_runs r2 ON m2.run_id = r2.id
+                WHERE r2.account = r.account AND r2.folder = r.folder
+                  AND m2.uid = m.uid
+                  AND m2.result = 'fetched'
+                  AND r2.started_at > r.started_at
+              )
+            ORDER BY m.uid
+        """, (account, folder))
+        return [(row["uid"], row["error"]) for row in cur]
+
+    def count_pending_retries(
+        self,
+        account: str | None = None,
+        folder: str | None = None,
+    ) -> int:
+        """Count UIDs pending retry.
+
+        Args:
+            account: Optional account filter
+            folder: Optional folder filter
+
+        Returns:
+            Count of UIDs needing retry
+        """
+        conditions = ["m.result = 'failed'"]
+        params: list = []
+
+        if account:
+            conditions.append("r.account = ?")
+            params.append(account)
+        if folder:
+            conditions.append("r.folder = ?")
+            params.append(folder)
+
+        where = " AND ".join(conditions)
+
+        cur = self.conn.execute(f"""
+            SELECT COUNT(DISTINCT m.uid)
+            FROM sync_run_messages m
+            JOIN sync_runs r ON m.run_id = r.id
+            WHERE {where}
+              AND NOT EXISTS (
+                SELECT 1 FROM sync_run_messages m2
+                JOIN sync_runs r2 ON m2.run_id = r2.id
+                WHERE r2.account = r.account AND r2.folder = r.folder
+                  AND m2.uid = m.uid
+                  AND m2.result = 'fetched'
+                  AND r2.started_at > r.started_at
+              )
         """, params)
         return cur.fetchone()[0]
 
