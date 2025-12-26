@@ -51,6 +51,16 @@
   align-items: center;
   margin: 2px 0;
   font-size: $font-size-sm;
+
+  &.gap-row {
+    opacity: 0.4;
+    height: 16px;
+
+    .bar-label {
+      text-align: center;
+      min-width: 125px;
+    }
+  }
 }
 
 .bar-label {
