@@ -1,5 +1,14 @@
 # eml vs Other Email Tools
 
+This document compares `eml` with other tools in the email migration and archiving space. The goal is to help you understand when `eml` is the right choice and when another tool might be better suited.
+
+## TL;DR
+
+- **One-time migration?** → Use [imapsync]
+- **Local backup for mutt/mu4e?** → Use [mbsync]
+- **Enterprise compliance?** → Use [Piler]
+- **Git-tracked archive you can edit and republish?** → Use **eml**
+
 ## Quick Comparison
 
 | Tool | Direction | Local Format | Web UI | Search | Push to IMAP | Git-friendly |
@@ -52,15 +61,42 @@ Scalable email archiving for organizations. Integrates with MTA (mail server). D
 ### eml
 **Best for:** Creating a publishable, version-controlled email archive
 
-Pulls from IMAP to a tree of `.eml` files, with optional push to destination IMAP servers. Web UI for browsing and searching. Full-text search via SQLite FTS.
+"The hacker's mailbox" — pulls from IMAP to a tree of `.eml` files, with optional push to destination IMAP servers. Web UI for browsing and searching. Full-text search via SQLite FTS.
 
 **Unique features:**
 - **Git-friendly:** One `.eml` file per message, human-readable paths like `INBOX/2024/01/15/143022_a1b2c3d4_meeting_notes.eml`
 - **Bidirectional:** Pull from source, push to one or more destinations
+- **Editable:** Messages are files — edit them with any tool before pushing
 - **Selective sync:** Filter by folder, date, tag
 - **Publishing workflow:** Designed for creating filtered, shareable views of mailboxes
-- **Thread reconstruction:** Web UI shows conversation threads
-- **Offline access:** Browse and search without network
+- **Web UI:** Browse, search (FTS), view threads
+- **Per-folder progress:** See detailed progress for each folder during sync
+- **Concurrent operations:** Run pull and push simultaneously
+
+**Key workflows eml enables:**
+```bash
+# Shrink large attachments before migration
+eml pull source
+python scripts/shrink_attachments.py
+eml push dest
+
+# Merge multiple mailboxes
+eml pull account1 && eml pull account2
+eml push combined
+
+# Publish filtered/redacted archive
+eml pull source
+rm -rf INBOX/*/confidential_*
+eml push public-archive
+```
+
+**Real-world use cases:**
+
+1. **Email migration** — Move from one provider to another (e.g., Gmail → Zoho) with full control over what gets migrated
+
+2. **Extract business from personal** — Pull emails matching certain criteria (recipients, subjects) from an overloaded personal inbox to a dedicated business mailbox
+
+3. **Historical archive publication** — Create a searchable, browsable archive of organizational correspondence for sharing or research
 
 ## When to Use What
 
