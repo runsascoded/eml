@@ -206,6 +206,7 @@ export interface EmailAttachment {
 
 export interface EmailData {
   path: string
+  size: number
   headers: {
     from: string
     to: string

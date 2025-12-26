@@ -536,6 +536,7 @@ def api_email(path: str):
 
     return {
         "path": path,
+        "size": file_path.stat().st_size,
         "headers": headers,
         "body_html": body_html,
         "body_plain": body_plain,

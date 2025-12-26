@@ -306,7 +306,7 @@ export function EmailViewer() {
         </div>
       )}
 
-      <div className="path">File: {email.path}</div>
+      <div className="path">File: {email.path} ({formatSize(email.size)})</div>
     </div>
   )
 }
