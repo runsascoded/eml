@@ -25,7 +25,7 @@
     }
 
     &.pushed {
-      background: #22c55e; // green
+      background: #8b5cf6; // purple (matches push badges)
     }
 
     &.pull-skipped {
@@ -33,7 +33,7 @@
     }
 
     &.push-skipped {
-      background: #86efac; // light green
+      background: #c4b5fd; // light purple
     }
 
     &.failed {
@@ -82,7 +82,7 @@
 }
 
 .bar-pushed {
-  background: #22c55e; // green
+  background: #8b5cf6; // purple (matches push badges)
 }
 
 .bar-pull-skipped {
@@ -90,7 +90,7 @@
 }
 
 .bar-push-skipped {
-  background: #86efac; // light green
+  background: #c4b5fd; // light purple
 }
 
 .bar-failed {
