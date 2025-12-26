@@ -55,17 +55,18 @@ export function useStatus(account: string | null, folder: string | null) {
   return { status, refresh }
 }
 
-export function useRecent(account: string | null, folder: string | null) {
+export function useRecent(account: string | null, folder: string | null, status: string | null = null) {
   const [pulls, setPulls] = useState<PullActivity[]>([])
 
   const refresh = useCallback(async () => {
     const params = new URLSearchParams()
     if (account) params.set('account', account)
     if (folder) params.set('folder', folder)
+    if (status) params.set('status', status)
     const res = await fetch(`/api/recent?${params}`)
     const data = await res.json()
     setPulls(data.pulls || [])
-  }, [account, folder])
+  }, [account, folder, status])
 
   useEffect(() => {
     refresh()

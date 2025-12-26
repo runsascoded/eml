@@ -55,6 +55,7 @@ class RecentSyncMessage:
     synced_at: datetime
     result: str  # 'fetched', 'skipped', 'failed'
     error: str | None
+    message_id: str | None = None
 
 
 class SyncsDB:
@@ -739,6 +740,7 @@ class SyncsDB:
         limit: int = 20,
         account: str | None = None,
         folder: str | None = None,
+        status: str | None = None,
     ) -> list[RecentSyncMessage]:
         """Get recent sync messages with folder context for API display.
 
@@ -746,6 +748,7 @@ class SyncsDB:
             limit: Max messages to return
             account: Optional account filter
             folder: Optional folder filter
+            status: Optional status filter (pushed, skipped, failed)
 
         Returns:
             List of RecentSyncMessage with folder and timestamp
@@ -758,12 +761,17 @@ class SyncsDB:
         if folder:
             conditions.append("r.folder = ?")
             params.append(folder)
+        if status:
+            # Map API status names to internal result values
+            result_map = {"new": "fetched", "pushed": "pushed", "skipped": "skipped", "failed": "failed"}
+            conditions.append("m.result = ?")
+            params.append(result_map.get(status, status))
 
         where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         params.append(limit)
 
         cur = self.conn.execute(f"""
-            SELECT m.uid, r.folder, m.path, r.started_at, m.result, m.error
+            SELECT m.uid, r.folder, m.path, r.started_at, m.result, m.error, m.message_id
             FROM sync_run_messages m
             JOIN sync_runs r ON m.run_id = r.id
             {where}
@@ -779,6 +787,7 @@ class SyncsDB:
                 synced_at=datetime.fromisoformat(row["started_at"]),
                 result=row["result"],
                 error=row["error"],
+                message_id=row["message_id"],
             )
             for row in cur
         ]

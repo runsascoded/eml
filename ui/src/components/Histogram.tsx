@@ -11,15 +11,24 @@ export function Histogram({ data }: Props) {
     return <div className="histogram">Loading...</div>
   }
 
+  // Filter out hours with no activity
+  const activeData = data.data.filter(
+    (d) => d.pulled + d.pushed + d.pull_skipped + d.push_skipped + d.failed > 0
+  )
+
+  if (activeData.length === 0) {
+    return <div className="histogram empty">No activity in the last {data.hours} hours</div>
+  }
+
   const maxCount = Math.max(
-    ...data.data.map((d) => d.pulled + d.pushed + d.pull_skipped + d.push_skipped + d.failed),
+    ...activeData.map((d) => d.pulled + d.pushed + d.pull_skipped + d.push_skipped + d.failed),
     1
   )
-  const hasPulled = data.data.some((d) => d.pulled > 0)
-  const hasPushed = data.data.some((d) => d.pushed > 0)
-  const hasPullSkipped = data.data.some((d) => d.pull_skipped > 0)
-  const hasPushSkipped = data.data.some((d) => d.push_skipped > 0)
-  const hasFailures = data.data.some((d) => d.failed > 0)
+  const hasPulled = activeData.some((d) => d.pulled > 0)
+  const hasPushed = activeData.some((d) => d.pushed > 0)
+  const hasPullSkipped = activeData.some((d) => d.pull_skipped > 0)
+  const hasPushSkipped = activeData.some((d) => d.push_skipped > 0)
+  const hasFailures = activeData.some((d) => d.failed > 0)
 
   return (
     <div className="histogram">
@@ -56,7 +65,7 @@ export function Histogram({ data }: Props) {
         )}
       </div>
       <div className="bar-chart">
-        {data.data.map((d) => {
+        {activeData.map((d) => {
           const total = d.pulled + d.pushed + d.pull_skipped + d.push_skipped + d.failed
           const pulledPct = (d.pulled / maxCount) * 100
           const pushedPct = (d.pushed / maxCount) * 100

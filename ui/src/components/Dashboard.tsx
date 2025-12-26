@@ -7,9 +7,8 @@ import { FolderStats } from './FolderStats'
 import { Histogram } from './Histogram'
 import { RecentActivity } from './RecentActivity'
 import { SyncRunsList } from './SyncRunsList'
-import { Search } from './Search'
-import { useAccounts, useFolders, useStatus, useRecent, useHistogram, useSyncStatus, useSyncRuns, useSSE, useFolderStats } from '../hooks/useApi'
-import type { UIDStatus, PullActivity, SyncStatus } from '../types'
+import { useAccounts, useFolders, useStatus, useHistogram, useSyncStatus, useSyncRuns, useSSE, useFolderStats } from '../hooks/useApi'
+import type { UIDStatus, SyncStatus } from '../types'
 
 export function Dashboard() {
   // Account is derived from the folders list (first account found)
@@ -29,7 +28,6 @@ export function Dashboard() {
   // When folder is null (All folders), don't filter by account to show all activity
   const effectiveAccount = folder === null ? null : account
   const { status, refresh: refreshStatus } = useStatus(account, folder)
-  const { pulls, refresh: refreshRecent } = useRecent(effectiveAccount, folder)
   const { data: histogramData } = useHistogram(effectiveAccount, folder)
   const { sync, refresh: refreshSync } = useSyncStatus()
   const { runs, refresh: refreshRuns } = useSyncRuns(5)
@@ -48,16 +46,12 @@ export function Dashboard() {
     }
   }, [account, folder, refreshStatus])
 
-  const handleRecentUpdate = useCallback((_pulls: PullActivity[]) => {
-    refreshRecent()
-  }, [refreshRecent])
-
   const handleSyncUpdate = useCallback((_sync: SyncStatus) => {
     refreshSync()
     refreshRuns()
   }, [refreshSync, refreshRuns])
 
-  useSSE(handleStatusUpdate, handleRecentUpdate, handleSyncUpdate)
+  useSSE(handleStatusUpdate, () => {}, handleSyncUpdate)
 
   // Update page title and favicon with sync status
   useEffect(() => {
@@ -111,10 +105,6 @@ export function Dashboard() {
         dropdownMode
       />
       <SyncStatusBar sync={sync} />
-      <div className="card">
-        <h2>Search</h2>
-        <Search />
-      </div>
       <div className="grid">
         <div className="card">
           <h2>Recent Sync Runs <Link to="/admin/syncs" className="view-all-link">View all</Link></h2>
@@ -142,7 +132,7 @@ export function Dashboard() {
         </div>
         <div className="card">
           <h2>Recent Activity</h2>
-          <RecentActivity pulls={pulls} />
+          <RecentActivity account={effectiveAccount} folder={folder} />
         </div>
       </div>
       {lastUpdate && (

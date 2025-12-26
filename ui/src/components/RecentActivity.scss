@@ -31,7 +31,7 @@
       }
 
       &.skipped.active {
-        border-bottom-color: var(--text-muted);
+        border-bottom-color: #c4b5fd;
       }
 
       &.failed.active {
@@ -55,13 +55,12 @@
   padding: $spacing-xs 0;
   border-bottom: 1px solid var(--border-color);
 
+  // Skipped items slightly muted but not as much
   &.skipped {
-    opacity: 0.7;
+    opacity: 0.85;
   }
 
-  &.failed {
-    opacity: 0.6;
-  }
+  // Failed items should be bright/prominent - no opacity reduction
 }
 
 .recent-time {
@@ -86,8 +85,9 @@
 }
 
 .badge-skip {
-  background: var(--badge-skip-bg);
-  color: var(--badge-skip-text);
+  // Light purple to match histogram push-skipped
+  background: #c4b5fd;
+  color: #1f2937;
 }
 
 .badge-fail {

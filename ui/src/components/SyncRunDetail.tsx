@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useUrlParams, intParam, type Param } from '@rdub/use-url-params'
 import { useHotkeys, ShortcutsModal, formatCombination, parseCombinationId } from '@rdub/use-hotkeys'
@@ -126,6 +126,37 @@ export function SyncRunDetail() {
   }), [handleFilterChange, page, totalPages, setPage])
 
   useHotkeys(HOTKEYS, hotkeyHandlers)
+
+  // Update page title and favicon with sync status when running
+  useEffect(() => {
+    const favicon = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null
+    const defaultFavicon = '/mail.svg'
+
+    if (run?.status === 'running' && run.operation) {
+      // Update favicon to show push/pull arrow
+      if (favicon) {
+        favicon.href = run.operation === 'push' ? '/push.svg' : '/pull.svg'
+      }
+
+      // Compact title: "3% 917/32,979 INBOX g"
+      const completed = run.fetched + run.skipped + run.failed
+      const pct = run.total ? `${Math.round((completed / run.total) * 100)}%` : ''
+      const progress = run.total ? `${completed.toLocaleString()}/${run.total.toLocaleString()}` : ''
+      // Skip folder if it's "*" (all folders)
+      const folder = run.folder && run.folder !== '*' ? run.folder : ''
+      const account = run.account || ''
+      const parts = [pct, progress, folder, account].filter(Boolean)
+      document.title = parts.join(' ')
+    } else {
+      document.title = `Sync #${run?.id || runId} - EML`
+      if (favicon) favicon.href = defaultFavicon
+    }
+    // Restore on unmount
+    return () => {
+      document.title = 'EML Admin'
+      if (favicon) favicon.href = defaultFavicon
+    }
+  }, [run?.status, run?.operation, run?.fetched, run?.skipped, run?.failed, run?.total, run?.folder, run?.account, run?.id, runId])
 
   if (loading && !run) {
     return <div className="sync-run-detail loading">Loading...</div>

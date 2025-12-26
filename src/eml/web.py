@@ -319,7 +319,7 @@ def api_folder_stats():
                     syncs_db = SyncsDB(root / ".eml")
                     syncs_db.connect()
                     cur = syncs_db.conn.execute(
-                        "SELECT folder, COUNT(*) as cnt FROM pushed_ids WHERE account = ? GROUP BY folder",
+                        "SELECT dest_folder as folder, COUNT(*) as cnt FROM pushed_ids WHERE dest_account = ? GROUP BY dest_folder",
                         (acct_name,)
                     )
                     for row in cur.fetchall():
@@ -368,26 +368,32 @@ def api_histogram(account: str | None = None, folder: str | None = None, hours: 
 
 
 @app.get("/api/recent")
-def api_recent(limit: int = 20, account: str | None = None, folder: str | None = None):
+def api_recent(limit: int = 20, account: str | None = None, folder: str | None = None, status: str | None = None):
     """Get recent activity (all pulls, including skipped/deduped and failures)."""
     root = get_root()
 
     # Get recent sync messages from syncs.db
     with get_syncs_db(root) as syncs_db:
-        messages = syncs_db.get_recent_sync_messages(limit=limit, account=account, folder=folder)
+        messages = syncs_db.get_recent_sync_messages(limit=limit, account=account, folder=folder, status=status)
 
     # Enrich with subject/date from index.db if available
-    path_to_index: dict[str, IndexedFile] = {}
-    paths_to_lookup = [m.path for m in messages if m.path]
-    if paths_to_lookup:
-        with get_index_db(root) as index_db:
-            for path in paths_to_lookup:
-                info = index_db.get_by_path(path)
-                if info:
-                    path_to_index[path] = info
+    # Keyed by (path, message_id) - either can provide lookup
+    msg_to_index: dict[tuple, IndexedFile] = {}
+    with get_index_db(root) as index_db:
+        for m in messages:
+            info = None
+            if m.path:
+                info = index_db.get_by_path(m.path)
+            elif m.message_id:
+                info = index_db.get_by_message_id(m.message_id)
+            if info:
+                msg_to_index[(m.path, m.message_id)] = info
 
     # Map result to status for backwards compatibility
     result_to_status = {"fetched": "new", "pushed": "pushed", "skipped": "skipped", "failed": "failed"}
+
+    def get_index_info(m):
+        return msg_to_index.get((m.path, m.message_id))
 
     return {
         "pulls": [
@@ -397,8 +403,8 @@ def api_recent(limit: int = 20, account: str | None = None, folder: str | None =
                 "path": m.path,
                 "pulled_at": m.synced_at.isoformat(),
                 "status": result_to_status.get(m.result, m.result),
-                "subject": path_to_index[m.path].subject if m.path and m.path in path_to_index else None,
-                "msg_date": path_to_index[m.path].date.isoformat() if m.path and m.path in path_to_index and path_to_index[m.path].date else None,
+                "subject": get_index_info(m).subject if get_index_info(m) else None,
+                "msg_date": get_index_info(m).date.isoformat() if get_index_info(m) and get_index_info(m).date else None,
             }
             for m in messages
         ]

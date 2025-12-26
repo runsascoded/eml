@@ -6,6 +6,19 @@ interface FolderStatsProps {
   accounts?: Account[]    // full account details from /api/accounts
 }
 
+// Arrow icons matching favicon style
+const PullArrow = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" style={{ marginLeft: '4px', verticalAlign: 'middle' }}>
+    <path d="M12 4 L12 16 M6 10 L12 16 L18 10" stroke="#3b82f6" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+  </svg>
+)
+
+const PushArrow = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" style={{ marginLeft: '4px', verticalAlign: 'middle' }}>
+    <path d="M12 20 L12 8 M6 14 L12 8 L18 14" stroke="#22c55e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+  </svg>
+)
+
 export function FolderStats({ folders, accountNames, accounts = [] }: FolderStatsProps) {
   const totalLocal = folders.reduce((sum, f) => sum + f.local, 0)
 
@@ -15,21 +28,11 @@ export function FolderStats({ folders, accountNames, accounts = [] }: FolderStat
     accountTotals[acctName] = folders.reduce((sum, f) => sum + (Number(f[acctName]) || 0), 0)
   }
 
+  // Get account mode for arrow icon
+  const getAccountMode = (name: string) => accounts.find(a => a.name === name)?.mode
+
   return (
     <div className="folder-stats">
-      {accounts.length > 0 && (
-        <div className="accounts-summary" style={{ marginBottom: '0.75rem', fontSize: '0.85rem' }}>
-          {accounts.map(a => (
-            <span key={a.name} style={{ marginRight: '1rem' }}>
-              <strong>{a.name}</strong>
-              <span className="muted" style={{ marginLeft: '0.25rem' }}>
-                {a.type} · {a.mode}
-              </span>
-            </span>
-          ))}
-        </div>
-      )}
-
       {folders.length === 0 ? (
         <p className="muted">No folder data available</p>
       ) : (
@@ -38,9 +41,16 @@ export function FolderStats({ folders, accountNames, accounts = [] }: FolderStat
             <tr>
               <th>Folder</th>
               <th className="num">Local</th>
-              {accountNames.map(acct => (
-                <th key={acct} className="num">{acct}</th>
-              ))}
+              {accountNames.map(acct => {
+                const mode = getAccountMode(acct)
+                return (
+                  <th key={acct} className="num">
+                    {acct}
+                    {mode === 'pull' || mode === 'both' ? <PullArrow /> : null}
+                    {mode === 'push' || mode === 'both' ? <PushArrow /> : null}
+                  </th>
+                )
+              })}
             </tr>
           </thead>
           <tbody>
