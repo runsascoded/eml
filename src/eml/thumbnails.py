@@ -6,8 +6,10 @@ Thumbnails are cached by attachment content hash, so identical attachments
 
 import hashlib
 import io
+import zipfile
 from pathlib import Path
 
+import av
 import fitz  # PyMuPDF
 from PIL import Image
 
@@ -27,6 +29,22 @@ SUPPORTED_IMAGE_TYPES = {
 
 SUPPORTED_PDF_TYPES = {
     "application/pdf",
+}
+
+SUPPORTED_VIDEO_TYPES = {
+    "video/mp4",
+    "video/quicktime",  # .mov
+    "video/x-msvideo",  # .avi
+    "video/webm",
+    "video/x-matroska",  # .mkv
+    "video/mpeg",
+}
+
+# Office Open XML formats (ZIP-based, contain embedded thumbnails)
+SUPPORTED_OFFICE_TYPES = {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",  # .docx
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",  # .xlsx
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",  # .pptx
 }
 
 
@@ -51,7 +69,12 @@ def get_thumbnail_path(eml_dir: Path, content_hash: str) -> Path:
 def is_supported_type(content_type: str) -> bool:
     """Check if we can generate a thumbnail for this content type."""
     ct = content_type.lower()
-    return ct in SUPPORTED_IMAGE_TYPES or ct in SUPPORTED_PDF_TYPES
+    return (
+        ct in SUPPORTED_IMAGE_TYPES
+        or ct in SUPPORTED_PDF_TYPES
+        or ct in SUPPORTED_VIDEO_TYPES
+        or ct in SUPPORTED_OFFICE_TYPES
+    )
 
 
 def generate_image_thumbnail(image_data: bytes) -> bytes | None:
@@ -119,6 +142,83 @@ def generate_pdf_thumbnail(pdf_data: bytes) -> bytes | None:
         return None
 
 
+def generate_office_thumbnail(office_data: bytes) -> bytes | None:
+    """Generate a thumbnail from Office Open XML file.
+
+    OOXML files (.docx, .xlsx, .pptx) are ZIP archives that often contain
+    an embedded thumbnail at docProps/thumbnail.jpeg.
+
+    Args:
+        office_data: Raw Office file bytes
+
+    Returns:
+        WebP thumbnail bytes, or None if no embedded thumbnail
+    """
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(office_data))
+        # Check common thumbnail locations
+        thumb_paths = [
+            "docProps/thumbnail.jpeg",
+            "docProps/thumbnail.png",
+            "docProps/thumbnail.wmf",
+            "docProps/thumbnail.emf",
+        ]
+        for tp in thumb_paths:
+            if tp in zf.namelist():
+                thumb_data = zf.read(tp)
+                zf.close()
+                # WMF/EMF need conversion, JPEG/PNG can use generate_image_thumbnail
+                if tp.endswith(('.jpeg', '.png')):
+                    return generate_image_thumbnail(thumb_data)
+                # Skip WMF/EMF for now (would need additional conversion)
+                return None
+        zf.close()
+        return None
+    except Exception:
+        return None
+
+
+def generate_video_thumbnail(video_data: bytes) -> bytes | None:
+    """Generate a thumbnail from video using PyAV.
+
+    Extracts the middle frame of the video for a representative thumbnail.
+
+    Args:
+        video_data: Raw video bytes
+
+    Returns:
+        WebP thumbnail bytes, or None if generation fails
+    """
+    try:
+        container = av.open(io.BytesIO(video_data))
+        stream = container.streams.video[0]
+
+        # Calculate middle timestamp
+        duration = float(container.duration) / av.time_base if container.duration else 0
+        if duration > 0:
+            middle_time = duration / 2
+            container.seek(int(middle_time * av.time_base))
+
+        # Decode and grab the first frame after seek
+        for frame in container.decode(video=0):
+            img = frame.to_image()
+            container.close()
+
+            # Convert to RGB if needed and generate thumbnail
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            img.thumbnail(THUMBNAIL_SIZE, Image.Resampling.LANCZOS)
+
+            output = io.BytesIO()
+            img.save(output, format=THUMBNAIL_FORMAT, quality=THUMBNAIL_QUALITY)
+            return output.getvalue()
+
+        container.close()
+        return None
+    except Exception:
+        return None
+
+
 def get_or_create_thumbnail(
     eml_dir: Path,
     content_type: str,
@@ -154,6 +254,10 @@ def get_or_create_thumbnail(
     # Generate thumbnail based on content type
     if ct in SUPPORTED_PDF_TYPES:
         thumb_data = generate_pdf_thumbnail(attachment_data)
+    elif ct in SUPPORTED_VIDEO_TYPES:
+        thumb_data = generate_video_thumbnail(attachment_data)
+    elif ct in SUPPORTED_OFFICE_TYPES:
+        thumb_data = generate_office_thumbnail(attachment_data)
     else:
         thumb_data = generate_image_thumbnail(attachment_data)
 
