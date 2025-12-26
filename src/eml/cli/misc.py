@@ -133,8 +133,6 @@ def init(use_global: bool, layout: str):
 
     # Create .eml directory structure
     eml_dir.mkdir(parents=True, exist_ok=True)
-    (eml_dir / "sync-state").mkdir(exist_ok=True)
-    (eml_dir / "pushed").mkdir(exist_ok=True)
 
     # Create config.yaml
     config = EmlConfig(layout=layout)
@@ -158,8 +156,6 @@ def init(use_global: bool, layout: str):
     echo(f"Initialized: {eml_dir}")
     echo(f"  config.yaml   - accounts and layout")
     echo(f"  Layout: {layout_display}")
-    echo(f"  sync-state/   - pull progress per account")
-    echo(f"  pushed/       - push manifests per account")
     echo()
     echo("Next steps:")
     echo("  eml account add y/user imap user@example.com --host imap.example.com")

@@ -571,7 +571,7 @@ def pull_folder(
 @option('-b', '--batch', 'checkpoint_interval', default=100, help="Save progress every N messages")
 @option('-e', '--max-errors', default=5, help="Consecutive errors before reconnect/abort (default 5)")
 @option('-f', '--folder', type=str, multiple=True, help="Folder(s) to pull (default: all folders)")
-@option('-F', '--full', is_flag=True, help="Ignore sync-state, fetch all messages")
+@option('-F', '--full', is_flag=True, help="Ignore cached UIDs, check all messages")
 @option('-j', '--jobs', type=int, default=1, help="Parallel connections (default 1)")
 @option('-l', '--limit', type=int, help="Max emails to fetch (per folder)")
 @option('-n', '--dry-run', is_flag=True, help="Show what would be fetched")

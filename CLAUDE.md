@@ -15,12 +15,8 @@ Project structure:
 - `.eml/index.db` - file index (derived, rebuilt via `eml index`)
 - `.eml/uids.db` - UID tracking (derived, rebuilt via `eml rebuild-uids`)
 - `.eml/syncs.db` - sync run history, progress, and pushed Message-IDs
+- `.eml/failures/<account>_<folder>.yaml` - failed UIDs for `--retry`
 - `INBOX/*.eml`, `Sent/*.eml`, etc. (tree layouts) or `.eml/msgs.db` (sqlite)
-
-Legacy (may still exist but superseded by databases):
-- `.eml/sync-state/<account>.yaml` - UIDVALIDITY tracking (now in uids.db)
-- `.eml/pushed/<account>.txt` - pushed Message-IDs (now in syncs.db)
-- `.eml/failures/<account>_<folder>.yaml` - failed UIDs (now in syncs.db)
 
 ## Key Files
 

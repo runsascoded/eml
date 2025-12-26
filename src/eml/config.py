@@ -22,7 +22,6 @@ def is_valid_layout(layout: str) -> bool:
 
 EML_DIR = ".eml"
 CONFIG_FILE = "config.yaml"
-SYNC_STATE_DIR = "sync-state"
 
 
 @dataclass
@@ -42,13 +41,6 @@ class EmlConfig:
     """Top-level eml project configuration."""
     layout: str = "default"  # Preset name or template string
     accounts: dict[str, AccountConfig] = field(default_factory=dict)
-
-
-@dataclass
-class FolderSyncState:
-    """Sync state for a single IMAP folder."""
-    uidvalidity: int
-    last_uid: int
 
 
 def find_eml_root(start: Path | None = None) -> Path | None:
@@ -145,79 +137,6 @@ def get_account(name: str, root: Path | None = None) -> AccountConfig | None:
     """Get account by name from config."""
     config = load_config(root)
     return config.accounts.get(name)
-
-
-# --- Sync State ---
-
-
-def get_sync_state_path(account: str, root: Path | None = None) -> Path:
-    """Get path to sync state file for an account."""
-    root = root or get_eml_root()
-    # Replace / with _ in account name for filesystem safety
-    safe_name = account.replace("/", "_")
-    return root / EML_DIR / SYNC_STATE_DIR / f"{safe_name}.yaml"
-
-
-def load_sync_state(account: str, root: Path | None = None) -> dict[str, FolderSyncState]:
-    """Load sync state for an account. Returns folder -> FolderSyncState."""
-    path = get_sync_state_path(account, root)
-    if not path.exists():
-        return {}
-
-    with open(path) as f:
-        data = yaml.safe_load(f) or {}
-
-    result = {}
-    for folder, state in data.items():
-        if isinstance(state, dict):
-            result[folder] = FolderSyncState(
-                uidvalidity=state.get("uidvalidity", 0),
-                last_uid=state.get("last_uid", 0),
-            )
-    return result
-
-
-def save_sync_state(
-    account: str,
-    state: dict[str, FolderSyncState],
-    root: Path | None = None,
-) -> None:
-    """Save sync state for an account."""
-    path = get_sync_state_path(account, root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    data = {}
-    for folder, folder_state in state.items():
-        data[folder] = {
-            "uidvalidity": folder_state.uidvalidity,
-            "last_uid": folder_state.last_uid,
-        }
-
-    with open(path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False, sort_keys=False)
-
-
-def get_folder_sync_state(
-    account: str,
-    folder: str,
-    root: Path | None = None,
-) -> FolderSyncState | None:
-    """Get sync state for a specific folder."""
-    state = load_sync_state(account, root)
-    return state.get(folder)
-
-
-def set_folder_sync_state(
-    account: str,
-    folder: str,
-    uidvalidity: int,
-    last_uid: int,
-    root: Path | None = None,
-) -> None:
-    """Update sync state for a specific folder."""
-    state = load_sync_state(account, root)
-    state[folder] = FolderSyncState(uidvalidity=uidvalidity, last_uid=last_uid)
-    save_sync_state(account, state, root)
 
 
 # --- Failure Tracking ---
