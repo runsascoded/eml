@@ -9,7 +9,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8765',
+        target: process.env.EML_API ?? 'http://127.0.0.1:8765',
         changeOrigin: true,
       },
     },

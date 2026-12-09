@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
+import { MessageBody } from 'eml.js/react'
 import type { EmailData, ThreadResponse } from '../types'
 import { useTheme } from '../theme'
 import './EmailViewer.scss'
@@ -7,7 +8,7 @@ import './EmailViewer.scss'
 export function EmailViewer() {
   const { '*': path } = useParams()
   const navigate = useNavigate()
-  const { uiStyle } = useTheme()
+  const { uiStyle, actualTheme } = useTheme()
   const [email, setEmail] = useState<EmailData | null>(null)
   const [thread, setThread] = useState<ThreadResponse | null>(null)
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set())
@@ -35,13 +36,11 @@ export function EmailViewer() {
               .then(res => res.json())
               .then(threadData => {
                 if (!threadData.error && threadData.count > 1 && threadData.thread_slug) {
-                  // Find the index of the current message in the thread
-                  const msgIndex = threadData.messages.findIndex(
+                  // Redirect to the thread, opened at this message
+                  const msg = threadData.messages.find(
                     (m: { local_path: string | null }) => m.local_path === path
                   )
-                  // Redirect to thread view with message index param
-                  const indexParam = msgIndex >= 0 ? `?m=${msgIndex}` : ''
-                  navigate(`/thread/${threadData.thread_slug}${indexParam}`, { replace: true })
+                  navigate(`/thread/${threadData.thread_slug}${msg?.id ? `#m-${msg.id}` : ''}`, { replace: true })
                 } else if (!threadData.error && threadData.count > 0) {
                   setThread(threadData)
                 }
@@ -288,11 +287,7 @@ export function EmailViewer() {
       </div>
 
       <div className="body">
-        {email.body_html ? (
-          <div dangerouslySetInnerHTML={{ __html: email.body_html }} />
-        ) : (
-          <pre>{email.body_plain}</pre>
-        )}
+        <MessageBody body={{ html: email.body_html || null, text: email.body_plain || null }} theme="adaptive" dark={actualTheme === 'dark'} />
       </div>
 
       {email.attachments.length > 0 && (

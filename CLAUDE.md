@@ -24,15 +24,18 @@ Project structure:
 - `src/eml/layouts/` - `StorageLayout` protocol, `TreeLayout`, `SqliteLayout`
 - `src/eml/layouts/path_template.py` - `PathTemplate` for flexible file paths
 - `src/eml/imap.py` - `GmailClient`, `ZohoClient`, `IMAPClient`
-- `src/eml/web.py` - Starlette API backend (`eml serve`)
-- `ui/` - React frontend (Vite, TypeScript); consumes `eml.js` via `workspace:*`
-- `js/eml.js/` - npm `eml.js`: thread wire types + (planned) sanitizing, quote folding, React components. Built to the `dist/eml.js` branch by npm-dist (`.github/workflows/build-dist.yml`)
+- `src/eml/web.py` - FastAPI backend (`eml web`); wire-format routes `/api/threads`, `/api/threads/{slug}`, `/api/messages/{id}` (+ `/thread`)
+- `src/eml/wire.py` - index rows / `.eml` files → wire format; `src/eml/message.py` - MIME → `Message` (twin of `eml.js/parse`); `src/eml/preview.py` - previews (twin of `previewText`)
+- `ui/` - React frontend (Vite, TypeScript); consumes `eml.js` via `workspace:*`. Routes: `/thread/<slug>` (`<Thread>`), `/threads?q=` (`<ThreadList>`), `/m/<id>` permalinks. `EML_API=http://127.0.0.1:<port>` points its `/api` proxy elsewhere (8765 may be taken)
+- `js/eml.js/` - npm `eml.js`: core (`.`/`./core`), `./react`, `./react/styles.css`, `./parse`. Built to the `dist/eml.js` branch by npm-dist (`.github/workflows/build-dist.yml`)
 - `schema/thread.schema.json` - the thread wire format (JSON Schema); `fixtures/` - cases both test suites run
 - `specs/toolkit.md` - the plan for the toolkit (Python + `eml.js`), serving 380NWK and EPC
 
 ## Workspace
 
-A polyglot monorepo: the Python package (PyPI `eml-cli`, import/CLI `eml`) at the root, and a pnpm workspace (`pnpm-workspace.yaml`: `js/*`, `ui`). Run `pnpm install` at the root; `pnpm -r typecheck`, `pnpm -r test`. Message content is rendered as sent, never redacted: hosts decide which messages to serve.
+A polyglot monorepo: the Python package (PyPI `eml-cli`, import/CLI `eml`) at the root, and a pnpm workspace (`pnpm-workspace.yaml`: `js/*`, `ui`).
+
+Python extras: the base install is the CLI and library (`eml.preview`, `eml.message`, `eml.wire`, …); `[serve]` adds `eml web` (FastAPI, uvicorn), `[attachments]` adds thumbnails and PDF text in the search index (av, PyMuPDF, Pillow); `[all]` both. The dev group includes `eml-cli[all]`, so `uv sync` installs everything here. Import the extras' packages lazily, inside what needs them (`tests/test_imports.py` checks). Run `pnpm install` at the root; `pnpm -r typecheck`, `pnpm -r test`. Message content is rendered as sent, never redacted: hosts decide which messages to serve.
 
 ## Command Aliases
 

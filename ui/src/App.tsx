@@ -7,7 +7,8 @@ import { EmailBrowser } from './components/EmailBrowser'
 import { SyncRunDetail } from './components/SyncRunDetail'
 import { SyncRunsPage } from './components/SyncRunsPage'
 import { FolderDetail } from './components/FolderDetail'
-import { ThreadViewer } from './components/ThreadViewer'
+import { MessageRedirect, ThreadViewer } from './components/ThreadViewer'
+import { ThreadsPage } from './components/ThreadsPage'
 import { NotFound } from './components/NotFound'
 import './styles/main.scss'
 
@@ -21,6 +22,8 @@ function App() {
           <Route path="/folder/*" element={<EmailBrowser />} />
           <Route path="/email/*" element={<EmailViewer />} />
           <Route path="/thread/*" element={<ThreadViewer />} />
+          <Route path="/threads" element={<ThreadsPage />} />
+          <Route path="/m/:id" element={<MessageRedirect />} />
           {/* Admin/sync routes */}
           <Route path="/admin" element={<Dashboard />} />
           <Route path="/admin/syncs" element={<SyncRunsPage />} />

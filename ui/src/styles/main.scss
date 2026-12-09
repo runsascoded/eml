@@ -152,3 +152,16 @@ h1 {
     }
   }
 }
+
+// eml.js's thread chrome, in eml's theme (the library's own defaults have zero specificity)
+.eml-thread, .eml-thread-list, .eml-tooltip, .eml-body {
+  --eml-bg: var(--bg-secondary);
+  --eml-bg-hover: var(--bg-tertiary);
+  --eml-bg-muted: var(--bg-tertiary);
+  --eml-border: var(--border-color);
+  --eml-text: var(--text-primary);
+  --eml-text-secondary: var(--text-secondary);
+  --eml-text-muted: var(--text-muted);
+  --eml-accent: var(--accent);
+  --eml-error: var(--error);
+}

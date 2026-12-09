@@ -182,19 +182,78 @@ Parity comes from shared fixtures, not from re-deriving logic by hand.
    - Wire format additions: optional `bcc` (Sent-folder mail has it), and `Body { html, text, attachments? }` as `loadBody`'s result. `attachments` there replaces the message's list, for hosts whose thread listing can't parse MIME (eml's index has attachment counts, not names or sizes).
    - Schema at `schema/thread.schema.json`. vitest (ajv) and pytest (`jsonschema` + `rfc3339-validator`, without which `date-time` isn't checked) each validate `fixtures/threads/*.json` and two rejections.
    - CI: a `js` job (typecheck, tests, both builds); `build-dist.yml` publishes `dist/eml.js` on pushes to `main` touching `js/eml.js/`.
-2. **Core.** Port `mail-text.ts` and its tests, `sanitize`, `foldQuotes` / `isForward`, `renderBody`, plain-text folding.
-3. **React.** `<Thread>` and the rest, merging both viewers. eml's `ThreadViewer` becomes a thin host around it.
-4. **`eml serve`** emits the shared schema; bodies load lazily.
+2. **Core.** ✅ Done. Port `mail-text.ts` and its tests, `sanitize`, `foldQuotes` / `isForward`, `renderBody`, plain-text folding.
+
+   As built (`js/eml.js/src/`; 41 vitest tests):
+   - `text.ts`: `ownText` / `forwardedText` / `previewText` as in 380NWK; their 6 cases now live in `fixtures/text/preview.json` (for a future Python `snippet`). New `splitQuoted(text)` for plain-text folding: reply history folds, a forward's header and text stay open.
+   - `sanitize.ts`: `sanitize(html, { remote }) → { html: SafeHtml, blocked }`; `renderBody` only accepts the `SafeHtml` brand. Differences from 380NWK's:
+     - `id`/`name` are prefixed (`SANITIZE_NAMED_PROPS` → `user-content-…`) instead of forbidden. 380NWK's `FORBID_ATTR: ["id", …]` deleted the ids its own Outlook (`#divRplyFwdMsg`, `#appendonsend`) and Yahoo (`[id*='yahoo_quoted']`) folding looks for; the selectors now match by suffix.
+     - Sender `<style>`s are kept, including `<head>` ones (Outlook's `MsoNormal` rules, newsletters), via `FORCE_BODY` and hoisting; the shadow root scopes them.
+     - Remote loads are also blocked in `<style>` text (`url()`, `@import`, `image-set()`) and SVG `<image>`/`<use>` `href`s.
+   - `fold.ts`: `foldQuotes(root)` / `isForward(el)`, plus eml's fold of an unmarked "On … wrote:" line and what follows.
+   - `render.ts`: `renderBody(host, { html, text }, { theme: 'paper' | 'adaptive', dark })`; `PAPER_CSS`, `DARK_CSS`.
+   - `preview.ts`: `bodyPreview(body)` (the HTML → text preview from `MailThread.tsx`), `messagePreview(message)` (server `snippet` first).
+   - `address.ts`: `displayName`, `formatAddress`, `initials`, `parseAddressList` (quote- and angle-aware; the old regex read `", carl@z.org"` as name `car`, address `l@z.org`).
+   - `date.ts`: `formatShortDate` (adds the year for other years' mail) and `formatFullDate`.
+   - eml's `ThreadViewer` already uses `sanitize` + `renderBody` (`adaptive` theme); the `allow-scripts allow-same-origin` iframe and its height polling are gone. Checked in Chrome on EPC `gw-mcrowley` threads: replies fold (Gmail, Apple Mail, Yahoo), originals don't, links get `target`/`rel`, a newsletter's 18 remote images stay blocked until "Load 18 remote images", and its 3 stylesheets apply.
+   - 380NWK can adopt the core now (`sanitize`, `renderBody`, `bodyPreview`) ahead of phase 3.
+3. **React.** ✅ Done. `<Thread>` and the rest, merging both viewers, plus `<ThreadList>` (browse and search results). eml's `ThreadViewer` becomes a thin host around it.
+
+   As built (`js/eml.js/src/react/`; `eml.js/react`, `eml.js/react/styles.css`):
+   - `<Thread thread loadBody messageHref attachmentHref actions theme dark expanded onExpandedChange linkedId …>`: memoized `Message`s with a stable toggle; previews once per message; sanitizing only when open; bodies the thread omits load on first open, cached per thread (a failed load retries on reopening).
+   - `useExpanded`: controlled or not. Toggles compute from the latest set, so several before a re-render (or before a host's URL update lands) all apply; eml's old viewer kept only the last.
+   - `<MessageBody>`, `<Addresses>` / `<AddressChip>` (floating-ui tooltip: full address + copy; click the rows for full addresses), `<Attachments>` (thumbnails, sizes; inline parts hidden), `<Avatar>` (initials, hue from the address).
+   - `<ThreadList threads threadHref onSelect hasMore onLoadMore …>` over new `ThreadSummary` / `ThreadPage` wire types.
+   - Styles: plain CSS, `--eml-*` variables whose defaults have zero specificity (`:where`), so a host's own rule wins; `data-eml-dark` switches defaults. eml's `ui/` maps them onto its theme in `main.scss`.
+   - `Attachment` gained `contentId` and `inline`; `sanitize({ cid })` resolves `cid:` images to the host's URLs (not counted as remote).
+   - React, react-dom and `@floating-ui/react` are optional peers; `.`/`./core` and `./react` share one chunk (one module instance).
+4. **`eml serve`** ✅ Done. Emits the shared schema; bodies load lazily. Together with this: the Python MIME → `Message` function and `eml.js/parse`, with parity fixtures (phases 6 and 7's parsing parts, moved up for the EPC Worker).
+
+   As built:
+   - `eml.message.parse_message` (Python) and `eml.js/parse` `parseEml` (postal-mime) both match `fixtures/eml/*.eml` → `*.json` exactly (5 cases: a Gmail reply, a Google Groups "via" sender, inline `cid:` + attachment, no `Date` (→ `Received`) with `Bcc`, HTML-only base64 with a folded subject and group-syntax `To`).
+   - `eml.preview` ports `previewText` (held equal by `fixtures/text/preview.json`); `eml web`'s snippets use it. `eml.preview.body_preview(html, text)` ports `bodyPreview` (11 cases in `fixtures/text/body-preview.json`), parsing HTML with Lexbor (`selectolax`, a new dependency): an HTML5 parser like `DOMParser`, so both sides see the same tree. It lets hosts store `snippet`s at ingest, so threads can omit bodies (asked by 380NWK, whose Worker has no DOM). One rule changed in both languages: an HTML message that is all quote previews its full text, as a text one already did, instead of nothing.
+   - Library installs (asked by 380NWK, whose `.venv` grew 262 MB installing `eml-cli` for `body_preview`): the base install is the CLI and library (17 MB: click, rich, pyyaml, humanize, python-dotenv, selectolax); extras `[serve]` (FastAPI, uvicorn, sse-starlette, watchfiles), `[attachments]` (av, PyMuPDF, Pillow) and `[all]`. PyMuPDF, av and Pillow are now imported inside the functions that use them (`index.pdf_text` warns once and skips PDF text without them; `/api/thumbnail` answers 501). Flask was dropped: nothing in the package imported it (only the legacy root `www/app.py`, outside the wheel).
+   - Local links (`pds l eml.js`) put `js/eml.js` in the host's pnpm workspace too, so either repo's `pnpm install` repoints `js/eml.js/node_modules` into its own store (380NWK's did on 2026-12-01, breaking this package's typecheck with two `@types/react`; a root `pnpm install` here restores it). The README says what a linking host needs (`resolve.dedupe`, `paths`).
+   - `eml web` routes (`src/eml/wire.py`): `GET /api/threads?q=&cursor=` (`ThreadPage`; `q` matches every word via FTS), `/api/threads/{slug}` (`Thread`, no bodies), `/api/messages/{id}` (`Body`, attachments linked to the existing attachment/thumbnail routes), `/api/messages/{id}/thread`. A message's id is its content hash's first 16 hex digits; a thread shows each message once (same Message-ID or content hash: folder copies differ by a header or two).
+   - Thread order is by UTC. The index stores dates with their offsets, and the old endpoints order by that text (a `-05:00` reply could sort before its `+00:00` original); the new ones don't.
+   - `ui/`: `ThreadViewer` is a host around `<Thread>` (`?m=` indices in the URL; `#m-<id>` opens and scrolls to a message; `/m/<id>` permalinks; older `/thread/<Message-ID>` links redirect). New `/threads?q=` page (`<ThreadList>`), which `EmailBrowser`'s search now targets (it went to `/thread/search`, which isn't a route). `EmailViewer` rendered raw sender HTML with `dangerouslySetInnerHTML` (event-handler attributes would run); it now uses `<MessageBody>`.
+   - FTS fixes in `index.py`: `_create_fts` replaced an outdated FTS table (pre-attachment columns) with an *empty* one; it now repopulates. `rebuild_fts` used `DELETE FROM files_fts`, which on an external-content table corrupts a non-matching index ("database disk image is malformed"); it now uses FTS5's `rebuild`.
+   - Checked in Chrome on EPC `gw-mcrowley` (87k messages; threads, list, permalinks) and `gw/jon` (search).
+
+   Follow-ups found on EPC data:
+   - `gw/.eml/index.db` predates the threading columns: its thread pages fail until `eml index` rebuilds it. `gw-cdonnelly`, `gw-jon`, `gw-ryan` have no index.
+   - `gw-mcrowley`'s FTS index is empty (already so in the 2026-11-25 snapshot), so its search finds nothing until `POST /api/fts/rebuild` (now safe) or `eml index`.
+   - Thread lists show the index's `From` (e.g. "'Pat' via Board"); only `Body` parsing un-wraps Google Groups senders. Index the original sender.
+   - The first thread page is slow cold over USB (5–15 s; warm 0.1 s).
+   - Threading splits some replies from their originals (seen in `gw/jon`); add the threading fixture planned under "Python side".
 5. **380NWK adopts** (the 380nwk-budget session does this side; message it as `380nwk-budget`): `pds gh eml.js`; the Worker emits the schema with lazy bodies; `MailThread.tsx` becomes a host.
-6. **Python.** Zoho robustness in `eml pull`, the MIME → `Message` export, configurable automated-mail rules. Then 380NWK drops `hoa mail pull`.
-7. **`eml.js/parse`** with postal-mime, plus parity fixtures against Python's `email` parsing.
+
+   Status (2026-12-01, on 380NWK's dev site, uncommitted there until both packages have SHAs: npm `dist/eml.js`, and `eml-cli @ git+…@<sha>`):
+   - `MailThread.tsx` is a host around `<Thread>`, on a local link.
+   - `hoa mail ingest` stores a `snippet` per message via `eml.preview.body_preview`.
+   - The Worker's thread JSON omits bodies (4.6 MB → 36 KB for the 60-message thread), and `/api/mail/m/<id>/body` serves them with the same audience scoping.
+   - A message opens in about 110 ms.
+6. **Python.** Zoho robustness in `eml pull`, configurable automated-mail rules. Then 380NWK drops `hoa mail pull`.
+7. **EPC Worker**: the shared Worker host layer, auth, D1/R2 import tooling (staged off-laptop), search.
 
 EPC work slots in wherever the user directs: likely search and lazy loading at 386k messages, threads across accounts, and links others can open.
 
-## Open questions for the user
+## Decisions (user, 2026-12-01, relayed by 380nwk-budget)
 
-- Root export: core (proposed) or React (as in `use-prms`)?
-- EPC hosting: local `eml serve` only, or a Worker like 380NWK's (raw `.eml` in R2, index in D1)? At 66 GB the raw mail can't go in D1.
+1. **Root export = core.** `./core` is an alias of `.`: both map to the same built file (one module instance, no duplicated state or `instanceof` mismatches), as in `use-prms`. React at `./react`, the parser at `./parse`.
+2. **EPC is a live web app on Cloudflare Workers**, not only local `eml serve`. See "EPC on Cloudflare" below.
+3. **Large data stays off the laptop** (its disk is 97% full). Anything over ~100 MB (fixture corpora, indexes, R2 upload staging, big build outputs) goes on the Crucial X6 (`/Volumes/crucial-x6`, 3.6 TB free) or the NAS (`ssh nas`, `/mnt/user`, 27 TB free). Repo fixtures stay small.
+
+## EPC on Cloudflare
+
+- **Auth:** `@open-athena/auth` (`~/c/oa/auth`, consumed by dist SHA): Google/OIDC and emailed-code sign-in, sessions, share links, request-access, an access log. Who gets in, with which scopes, comes from allowlist rows, domain rules or Google group sync (`./google-directory`, `./groups`). It is "not an RBAC engine": which threads or messages a scope may see is the host's decision, made by which messages it serves (as 380NWK's Worker does for T&C).
+- **Storage** (386k messages, 66 GB):
+  - raw `.eml` in R2, keyed by content hash (dedups the same message across folders and accounts);
+  - metadata, threads and search in D1. D1 caps a database at 10 GB. Measured 2026-12-01 on the 121k messages with current indexes (`gw-mcrowley`, `gw/{jmeyer,jon,cdonnelly,ryan}`): headers ≈ 0.4 KB/message, extracted body text ≈ 3 KB/message. Scaled to all 386k: ≈ 0.2 GB of headers and ≈ 1.2 GB of body text, so ≈ 2–4 GB with an FTS index. One database fits, without sharding, unless attachment text is indexed too (none of these indexes extracted any; cap it if so). Deduplicating by Message-ID across accounts (board members cc each other) shrinks it further;
+  - bodies parsed on demand in the Worker with `eml.js/parse` (postal-mime). That moves phase 7 ahead of the server work: it is what a Worker serves `Body` with.
+- **A shared Worker-side host layer** (likely `js/eml-worker` or an `eml.js/worker` subpath, decided once the second consumer exists): D1/R2 storage plus routes emitting the shared schema (`Thread`, `Body`, thread pages and search), with an `allow(scopes, message)` hook where each host applies its audience rules. 380NWK's Worker routes are the first instance to generalize from.
+- **Browse and search:** a thread list and search over the whole archive. `<ThreadList>` in `eml.js/react` (plus a `ThreadSummary` / `ThreadPage` wire type) serves EPC, and gives 380NWK its missing browse page (today its 7.4k messages are reachable only by direct link).
+- **Upload** (66 GB to R2, a D1 import): staged from the X6 or the NAS, never the laptop disk; it costs money and is outward-facing, so it waits for the user's go.
 
 ## Notes
 

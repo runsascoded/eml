@@ -135,7 +135,7 @@ export function EmailBrowser() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
     if (searchQuery.trim()) {
-      navigate(`/thread/search?q=${encodeURIComponent(searchQuery.trim())}`)
+      navigate(`/threads?q=${encodeURIComponent(searchQuery.trim())}`)
     }
   }
 
@@ -153,6 +153,7 @@ export function EmailBrowser() {
             <span>{folder}</span>
           </>
         )}
+        <Link to="/threads">All threads</Link>
         <Link to="/admin" className="admin-link">Admin</Link>
       </nav>
 
