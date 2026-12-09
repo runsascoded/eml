@@ -1,9 +1,0 @@
-Message-ID: <test-multi-received-001@example.com>
-Received: from final-hop.example.com by inbox.example.com; Sat, 5 Jun 2021 12:00:00 +0000
-Received: from middle-hop.example.com by final-hop.example.com; Sat, 5 Jun 2021 11:59:58 +0000
-Received: from origin.example.com by middle-hop.example.com; Sat, 5 Jun 2021 11:59:55 +0000
-From: sender@example.com
-To: recipient@example.com
-Subject: Email with multiple Received headers
-
-First Received header should be used (most recent delivery timestamp).

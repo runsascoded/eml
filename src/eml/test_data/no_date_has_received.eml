@@ -1,8 +1,0 @@
-Message-ID: <test-no-date-001@example.com>
-Received: from mail.example.com by inbox.example.com with SMTP; Thu, 3 Jun 2021 19:55:17 +0000
-From: calendar@example.com
-To: recipient@example.com
-Subject: Calendar reminder without Date header
-
-This email has no Date header but has a Received header with timestamp.
-Common in auto-generated calendar notifications.
