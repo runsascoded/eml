@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { useUrlParam, defStringParam, paginationParam } from '@rdub/use-url-params'
+import { useUrlState, defStringParam, paginationParam } from 'use-prms'
 import type { SearchResult, SearchResponse } from '../types'
 import './Search.scss'
 
@@ -9,8 +9,8 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100, 200] as const
 const DEBOUNCE_MS = 300
 
 export function Search() {
-  const [query, setQuery] = useUrlParam('q', defStringParam(''))
-  const [pagination, setPagination] = useUrlParam('p', paginationParam(DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS))
+  const [query, setQuery] = useUrlState('q', defStringParam(''))
+  const [pagination, setPagination] = useUrlState('p', paginationParam(DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS))
   const { offset, pageSize } = pagination
   const [results, setResults] = useState<SearchResult[]>([])
   const [total, setTotal] = useState<number | null>(null)

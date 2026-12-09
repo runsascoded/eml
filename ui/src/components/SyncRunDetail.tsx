@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { useUrlParams, intParam, type Param } from '@rdub/use-url-params'
+import { useUrlStates, intParam, type Param } from 'use-prms'
 import { useHotkeys, ShortcutsModal, formatCombination, parseCombinationId } from '@rdub/use-hotkeys'
 import { useSyncRunDetail } from '../hooks/useApi'
 import './SyncRunDetail.scss'
@@ -96,7 +96,7 @@ export function SyncRunDetail() {
     t: filterParam,
     p: intParam(0),
   }), [])
-  const { values, setValues } = useUrlParams(urlParams)
+  const { values, setValues } = useUrlStates(urlParams)
   const filter = values.t
   const page = values.p
 

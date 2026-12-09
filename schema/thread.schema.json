@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/runsascoded/eml/schema/thread.schema.json",
+  "title": "Thread",
+  "description": "An email thread in eml's wire format (TS: `eml.js` `Thread`). Content is as sent, never redacted.",
+  "$ref": "#/$defs/Thread",
+  "$defs": {
+    "Address": {
+      "type": "object",
+      "required": ["name", "addr"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "addr": { "type": ["string", "null"] }
+      }
+    },
+    "Attachment": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "size": { "type": "integer", "minimum": 0 },
+        "contentType": { "type": "string" },
+        "url": { "type": "string" },
+        "thumbnailUrl": { "type": "string" }
+      }
+    },
+    "Body": {
+      "type": "object",
+      "required": ["html", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "html": { "type": ["string", "null"] },
+        "text": { "type": ["string", "null"] },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
+      }
+    },
+    "Message": {
+      "type": "object",
+      "required": ["id", "sentAt", "from", "to", "cc", "subject", "attachments"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "messageId": { "type": "string" },
+        "sentAt": { "type": "string", "format": "date-time" },
+        "from": { "$ref": "#/$defs/Address" },
+        "to": { "type": "array", "items": { "$ref": "#/$defs/Address" } },
+        "cc": { "type": "array", "items": { "$ref": "#/$defs/Address" } },
+        "bcc": { "type": "array", "items": { "$ref": "#/$defs/Address" } },
+        "subject": { "type": ["string", "null"] },
+        "snippet": { "type": "string" },
+        "html": { "type": ["string", "null"] },
+        "text": { "type": ["string", "null"] },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
+        "inReplyTo": { "type": "string" },
+        "references": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Thread": {
+      "type": "object",
+      "required": ["id", "subject", "firstAt", "lastAt", "messages"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "subject": { "type": ["string", "null"] },
+        "firstAt": { "type": "string", "format": "date-time" },
+        "lastAt": { "type": "string", "format": "date-time" },
+        "messages": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Message" } }
+      }
+    }
+  }
+}

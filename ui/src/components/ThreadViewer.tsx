@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { useUrlParam, type Param } from '@rdub/use-url-params'
+import { useUrlState, type Param } from 'use-prms'
 import Tooltip from '@mui/material/Tooltip'
 import type { ThreadResponse, ThreadMessage, EmailData } from '../types'
 import { useTheme } from '../theme'
@@ -747,7 +747,7 @@ export function ThreadViewer() {
 
   // URL param for expanded messages
   const expandedParam = useMemo(() => makeExpandedParam(messages.length), [messages.length])
-  const [expandedIndices, setExpandedIndices] = useUrlParam('m', expandedParam)
+  const [expandedIndices, setExpandedIndices] = useUrlState('m', expandedParam)
 
   // Compute actual expanded set, resolving -1 sentinel to last message
   // Parse URL directly to handle initial load before hook state is fully synced

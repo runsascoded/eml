@@ -50,7 +50,8 @@ eml/
   pnpm-workspace.yaml
   js/eml.js/                    npm `eml.js`
   ui/                           eml's own app (dashboard, folders, search, sync); consumes `eml.js` via `workspace:*`
-  fixtures/                     shared `.eml` → expected-JSON cases
+  schema/thread.schema.json     the wire format
+  fixtures/                     shared cases (threads; later `.eml` → expected JSON)
   specs/
 ```
 
@@ -170,10 +171,17 @@ Parity comes from shared fixtures, not from re-deriving logic by hand.
 
 ## Phases
 
-1. **Scaffold.**
+1. **Scaffold.** ✅ Done.
    - pnpm workspace, `js/eml.js` (tsup, vitest), `fixtures/`, the schema;
    - npm-dist workflow (`package_dir: js/eml.js`);
    - `ui/` consumes the package via `workspace:*`.
+
+   As built:
+   - The root is the pnpm workspace (`js/*`, `ui`); `ui/`'s own `pnpm-workspace.yaml` and lockfile are gone, and its `pnpm.overrides` moved to the root `package.json`.
+   - `ui/` moved from `@rdub/use-url-params` (a `pds` link to a local clone that no longer exists; the package was renamed) to npm `use-prms` (`useUrlParam` → `useUrlState`, `useUrlParams` → `useUrlStates`). npm `@rdub/use-url-params` 0.1.2 lacks `paginationParam`, which `Search.tsx` uses.
+   - Wire format additions: optional `bcc` (Sent-folder mail has it), and `Body { html, text, attachments? }` as `loadBody`'s result. `attachments` there replaces the message's list, for hosts whose thread listing can't parse MIME (eml's index has attachment counts, not names or sizes).
+   - Schema at `schema/thread.schema.json`. vitest (ajv) and pytest (`jsonschema` + `rfc3339-validator`, without which `date-time` isn't checked) each validate `fixtures/threads/*.json` and two rejections.
+   - CI: a `js` job (typecheck, tests, both builds); `build-dist.yml` publishes `dist/eml.js` on pushes to `main` touching `js/eml.js/`.
 2. **Core.** Port `mail-text.ts` and its tests, `sanitize`, `foldQuotes` / `isForward`, `renderBody`, plain-text folding.
 3. **React.** `<Thread>` and the rest, merging both viewers. eml's `ThreadViewer` becomes a thin host around it.
 4. **`eml serve`** emits the shared schema; bodies load lazily.

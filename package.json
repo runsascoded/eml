@@ -1,0 +1,21 @@
+{
+  "name": "eml-workspace",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Workspace root for eml: the `eml.js` library (`js/eml.js`) and eml's web app (`ui/`), alongside the Python CLI (`eml-cli`).",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "packageManager": "pnpm@10.18.1",
+  "pnpm": {
+    "overrides": {
+      "react": "^19.2.0",
+      "react-dom": "^19.2.0"
+    },
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
