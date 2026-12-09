@@ -28,6 +28,7 @@ from .index import FileIndex, IndexedFile
 from .syncs import get_syncs_db
 from .thumbnails import get_or_create_thumbnail, is_supported_type
 from .uids import get_uids_db
+from .wire import Urls, fts_query, message_key, wire_body, wire_summary, wire_thread
 
 
 app = FastAPI(title="EML Status")
@@ -612,11 +613,17 @@ def api_thumbnail(path: str, filename: str):
 
                 # Get or generate thumbnail (cached by attachment content hash)
                 eml_dir = root / ".eml"
-                thumb_data, was_cached = get_or_create_thumbnail(
-                    eml_dir=eml_dir,
-                    content_type=content_type,
-                    attachment_data=payload,
-                )
+                try:
+                    thumb_data, was_cached = get_or_create_thumbnail(
+                        eml_dir=eml_dir,
+                        content_type=content_type,
+                        attachment_data=payload,
+                    )
+                except ImportError as e:
+                    return JSONResponse(
+                        {"error": f"Thumbnails need the `attachments` extra (pip install 'eml-cli[attachments]'): {e}"},
+                        status_code=501,
+                    )
 
                 if thumb_data is None:
                     return JSONResponse(
@@ -924,6 +931,7 @@ def api_thread(message_id: str, limit: int = 100):
             "count": len(messages),
             "messages": [
                 {
+                    "id": message_key(m.content_hash),
                     "folder": extract_folder(m.path),
                     "subject": m.subject,
                     "message_id": m.message_id,
@@ -957,6 +965,7 @@ def api_thread_by_id(thread_id: str, limit: int = 100):
             "count": len(messages),
             "messages": [
                 {
+                    "id": message_key(m.content_hash),
                     "folder": extract_folder(m.path),
                     "subject": m.subject,
                     "message_id": m.message_id,
@@ -1011,6 +1020,7 @@ def api_thread_by_slug(slug: str, limit: int = 100):
             "count": len(messages),
             "messages": [
                 {
+                    "id": message_key(m.content_hash),
                     "folder": extract_folder(m.path),
                     "subject": m.subject,
                     "message_id": m.message_id,
@@ -1028,6 +1038,64 @@ def api_thread_by_slug(slug: str, limit: int = 100):
                 for m in messages
             ],
         }
+
+
+# Wire format (`schema/thread.schema.json`), for `eml.js`: threads by slug, messages by content-hash key.
+
+THREAD_LIMIT = 1000
+
+
+@app.get("/api/threads")
+def api_threads(q: str | None = None, limit: int = 50, cursor: str | None = None):
+    """A page of threads (`ThreadPage`), latest activity first; with `q`, threads with a message matching every word."""
+    limit = max(1, min(limit, 200))
+    offset = int(cursor) if cursor and cursor.isdigit() else 0
+    with get_index_db(get_root()) as db:
+        slugs = db.thread_slugs(fts_query(q) if q and q.strip() else None, limit + 1, offset)
+        files = db.get_threads_by_slugs(slugs[:limit])
+    return {
+        "threads": [wire_summary(slug, files[slug]) for slug in slugs[:limit] if files[slug]],
+        "next": str(offset + limit) if len(slugs) > limit else None,
+    }
+
+
+@app.get("/api/threads/{slug}")
+def api_thread_wire(slug: str):
+    """A thread (`Thread`), without bodies: fetch each with `/api/messages/{id}`."""
+    with get_index_db(get_root()) as db:
+        files = db.get_thread_by_slug(slug=slug, limit=THREAD_LIMIT)
+    if not files:
+        return JSONResponse({"error": "Thread not found"}, status_code=404)
+    return wire_thread(slug, files)
+
+
+def _message_file(db: FileIndex, key: str) -> IndexedFile | None:
+    return next((f for f in db.get_by_key_prefix(key) if message_key(f.content_hash) == key), None)
+
+
+def _url(route: str) -> Urls:
+    return lambda path, name: f"/api/{route}/{quote(path)}/{quote(name, safe='')}"
+
+
+@app.get("/api/messages/{key}")
+def api_message_body(key: str):
+    """A message's `Body`: its HTML and text as sent, and its attachments (linked)."""
+    root = get_root()
+    with get_index_db(root) as db:
+        f = _message_file(db, key)
+    if not f:
+        return JSONResponse({"error": "Message not found"}, status_code=404)
+    return wire_body(root, f, _url("attachment"), _url("thumbnail"))
+
+
+@app.get("/api/messages/{key}/thread")
+def api_message_thread(key: str):
+    """The thread a message is in (for `/m/<id>` permalinks)."""
+    with get_index_db(get_root()) as db:
+        f = _message_file(db, key)
+    if not f or not f.thread_slug:
+        return JSONResponse({"error": "Message not found"}, status_code=404)
+    return {"threadId": f.thread_slug}
 
 
 @app.get("/api/replies/{message_id:path}")

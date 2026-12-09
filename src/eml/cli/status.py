@@ -265,7 +265,7 @@ def web(reload_delay: float, host: str, port: int, reload_: bool):
         web_main(host=host, port=port, reload=reload_, reload_delay=reload_delay)
     except ImportError as e:
         err(f"Failed to import web module: {e}")
-        err("Make sure fastapi and uvicorn are installed: pip install fastapi uvicorn")
+        err("`eml web` needs the serve extra: pip install 'eml-cli[serve]' (or 'eml-cli[all]')")
         sys.exit(1)
 
 

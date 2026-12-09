@@ -19,20 +19,29 @@ classifiers = [
     "Topic :: Communications :: Email",
 ]
 dependencies = [
-    "av>=14.0.0",
     "click>=8.0",
-    "fastapi>=0.125.0",
-    "flask>=3.1.2",
     "humanize>=4.14.0",
-    "pillow>=10.0.0",
-    "pymupdf>=1.25.0",
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "rich>=14.2.0",
+    "selectolax>=1.0",
+]
+
+[project.optional-dependencies]
+# `eml web` (the browser UI's server)
+serve = [
+    "fastapi>=0.125.0",
     "sse-starlette>=3.0.4",
     "uvicorn>=0.38.0",
     "watchfiles>=1.1.1",
 ]
+# Attachment thumbnails, and PDF text in the search index
+attachments = [
+    "av>=14.0.0",
+    "pillow>=10.0.0",
+    "pymupdf>=1.25.0",
+]
+all = ["eml-cli[serve,attachments]"]
 
 [project.scripts]
 eml = "eml.cli:main"  # cli/ package
@@ -46,6 +55,8 @@ packages = ["src/eml"]
 
 [dependency-groups]
 dev = [
+    "eml-cli[all]",
+    "httpx>=0.29.0",
     "jsonschema>=4.26.0",
     "pytest>=8.0",
     "rfc3339-validator>=0.1.4",

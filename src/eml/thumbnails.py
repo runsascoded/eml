@@ -9,9 +9,6 @@ import io
 import zipfile
 from pathlib import Path
 
-import av
-import fitz  # PyMuPDF
-from PIL import Image
 
 THUMBNAIL_SIZE = (200, 200)
 THUMBNAIL_FORMAT = "WEBP"
@@ -86,6 +83,8 @@ def generate_image_thumbnail(image_data: bytes) -> bytes | None:
     Returns:
         WebP thumbnail bytes, or None if generation fails
     """
+    from PIL import Image
+
     try:
         with Image.open(io.BytesIO(image_data)) as img:
             # Convert to RGB if necessary (e.g., RGBA, P mode)
@@ -119,6 +118,9 @@ def generate_pdf_thumbnail(pdf_data: bytes) -> bytes | None:
     Returns:
         WebP thumbnail bytes, or None if generation fails
     """
+    import fitz  # PyMuPDF
+    from PIL import Image
+
     try:
         doc = fitz.open(stream=pdf_data, filetype="pdf")
         if doc.page_count == 0:
@@ -189,6 +191,9 @@ def generate_video_thumbnail(video_data: bytes) -> bytes | None:
     Returns:
         WebP thumbnail bytes, or None if generation fails
     """
+    import av
+    from PIL import Image
+
     try:
         container = av.open(io.BytesIO(video_data))
         stream = container.streams.video[0]

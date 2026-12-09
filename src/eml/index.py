@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import zipfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -15,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
-import fitz  # PyMuPDF
 
 from .layouts.path_template import content_hash
 
@@ -222,8 +222,20 @@ def _extract_attachments_static(msg) -> tuple[str | None, str | None]:
     return attachment_names, attachment_text
 
 
-def _extract_pdf_text_static(data: bytes, max_pages: int = 10) -> str | None:
-    """Extract text from PDF."""
+_warned_no_pdf = False
+
+
+def pdf_text(data: bytes, max_pages: int = 10) -> str | None:
+    """Text of a PDF's first pages (capped for FTS), via PyMuPDF: the `attachments` extra. Without it, PDFs' text isn't
+    indexed (warned once)."""
+    global _warned_no_pdf
+    try:
+        import fitz  # PyMuPDF
+    except ImportError:
+        if not _warned_no_pdf:
+            _warned_no_pdf = True
+            print("eml: PDF attachments' text isn't indexed; install eml-cli[attachments] for it", file=sys.stderr)
+        return None
     try:
         doc = fitz.open(stream=data, filetype="pdf")
         text_parts = []
@@ -236,6 +248,11 @@ def _extract_pdf_text_static(data: bytes, max_pages: int = 10) -> str | None:
         return text[:50000] if text else None
     except Exception:
         return None
+
+
+def _extract_pdf_text_static(data: bytes, max_pages: int = 10) -> str | None:
+    """Extract text from PDF."""
+    return pdf_text(data, max_pages)
 
 
 def _extract_ooxml_text_static(data: bytes, content_type: str) -> str | None:
@@ -477,6 +494,9 @@ class FileIndex:
             END;
         """)
         self.conn.commit()
+        # A table created over existing files (first FTS, or one replaced above for new columns) starts empty.
+        if self.conn.execute("SELECT EXISTS (SELECT 1 FROM files)").fetchone()[0]:
+            self.rebuild_fts()
 
     def get_meta(self, key: str) -> str | None:
         """Get metadata value."""
@@ -922,19 +942,7 @@ class FileIndex:
 
     def _extract_pdf_text(self, data: bytes, max_pages: int = 10) -> str | None:
         """Extract text from PDF using PyMuPDF."""
-        try:
-            doc = fitz.open(stream=data, filetype="pdf")
-            text_parts = []
-            for i, page in enumerate(doc):
-                if i >= max_pages:
-                    break
-                text_parts.append(page.get_text())
-            doc.close()
-            text = "\n".join(text_parts).strip()
-            # Limit text size for FTS (avoid huge blobs)
-            return text[:50000] if text else None
-        except Exception:
-            return None
+        return pdf_text(data, max_pages)
 
     def _extract_ooxml_text(self, data: bytes, content_type: str) -> str | None:
         """Extract text from Office Open XML files (.docx, .xlsx, .pptx)."""
@@ -1259,6 +1267,47 @@ class FileIndex:
         )
         return [self._row_to_file(row) for row in cur]
 
+    def get_by_key_prefix(self, prefix: str) -> list[IndexedFile]:
+        """Files whose content hash starts with `prefix` (hex), via the content-hash index."""
+        if not re.fullmatch(r"[0-9a-f]+", prefix):
+            return []
+        cur = self.conn.execute(
+            "SELECT * FROM files WHERE content_hash >= ? AND content_hash < ?",
+            (prefix, prefix + "g"),
+        )
+        return [self._row_to_file(row) for row in cur]
+
+    def thread_slugs(self, fts: str | None = None, limit: int = 50, offset: int = 0) -> list[str]:
+        """Thread slugs, latest activity first (dates compared in UTC); with `fts`, threads with a matching message."""
+        where = "thread_slug IS NOT NULL"
+        params: list = []
+        if fts:
+            where += " AND id IN (SELECT rowid FROM files_fts WHERE files_fts MATCH ?)"
+            params.append(fts)
+        cur = self.conn.execute(
+            f"SELECT thread_slug FROM files WHERE {where} GROUP BY thread_slug "
+            "ORDER BY MAX(julianday(date)) DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        )
+        return [row[0] for row in cur]
+
+    def get_threads_by_slugs(self, slugs: list[str]) -> dict[str, list[IndexedFile]]:
+        """All messages of each thread, by slug; without `attachment_text` (extracted documents, often large)."""
+        out: dict[str, list[IndexedFile]] = {slug: [] for slug in slugs}
+        columns = ", ".join(
+            "NULL AS attachment_text" if c == "attachment_text" else c
+            for c in (r[1] for r in self.conn.execute("PRAGMA table_info(files)"))
+        )
+        for i in range(0, len(slugs), 500):
+            chunk = slugs[i:i + 500]
+            cur = self.conn.execute(
+                f"SELECT {columns} FROM files WHERE thread_slug IN ({','.join('?' * len(chunk))})", chunk,
+            )
+            for row in cur:
+                f = self._row_to_file(row)
+                out[f.thread_slug].append(f)
+        return out
+
     def get_replies(self, message_id: str, limit: int = 100) -> list[IndexedFile]:
         """Get direct replies to a message."""
         cur = self.conn.execute(
@@ -1303,12 +1352,11 @@ class FileIndex:
         return cur.fetchone()[0]
 
     def rebuild_fts(self) -> int:
-        """Rebuild FTS index from files table."""
-        # Delete and recreate FTS content
-        self.conn.execute("DELETE FROM files_fts")
-        cur = self.conn.execute("""
-            INSERT INTO files_fts(rowid, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text)
-            SELECT id, message_id, subject, body_text, from_addr, to_addr, attachment_names, attachment_text FROM files
-        """)
+        """Rebuild the FTS index from the files table; returns the number of files indexed.
+
+        FTS5's `rebuild` command, not `DELETE FROM files_fts`: on an external-content table, a delete removes each row's
+        terms as the files table spells them now, and corrupts an index that doesn't hold exactly those (e.g. an empty one).
+        """
+        self.conn.execute("INSERT INTO files_fts(files_fts) VALUES('rebuild')")
         self.conn.commit()
-        return cur.rowcount
+        return self.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
