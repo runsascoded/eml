@@ -31,12 +31,8 @@ class TestInit:
         result = runner.invoke(main, ["init"])
         assert result.exit_code == 0
         assert "Initialized" in result.output
-        assert (tmp_path / ".eml" / "config.yaml").exists()
-        assert (tmp_path / ".eml" / "sync-state").is_dir()
-        assert (tmp_path / ".eml" / "pushed").is_dir()
-        # Check default layout is stored
-        config = (tmp_path / ".eml" / "config.yaml").read_text()
-        assert "layout: default" in config
+        assert sorted(p.name for p in (tmp_path / ".eml").iterdir()) == ["config.yaml"]
+        assert (tmp_path / ".eml" / "config.yaml").read_text() == "layout: default\n"
 
     def test_init_sqlite(self, runner, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
