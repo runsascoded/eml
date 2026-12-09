@@ -1,0 +1,33 @@
+[
+  {
+    "name": "forward: preview is the note above the forwarded header",
+    "text": "FYI, here's what I sent Nicole+board earlier about some ceiling water damage I noticed today\n\n---------- Forwarded message ----------\nFrom: Ryan Williams\nDate: Wednesday, September 10 2025 at 6:02 PM EDT\nSubject: Active leaks from west HVAC area into #608\nTo: Nicole Martone <nmartone@tc-mgt.com>\nNicole, I discovered water damage in my ceiling today",
+    "preview": "FYI, here's what I sent Nicole+board earlier about some ceiling water damage I noticed today"
+  },
+  {
+    "name": "bare forward: preview is the forwarded text, without its header",
+    "text": "\n---------- Forwarded message ---------\nFrom: Kim Antonio <kim@the-accentgroup.com>\nDate: Wed, Sep 17, 2025\nSubject: 608\nTo: Ryan\n\nPlease see the attached proposal.\n",
+    "preview": "Please see the attached proposal."
+  },
+  {
+    "name": "Gmail reply: attribution and quote are cut, even when the attribution wraps",
+    "text": "(swapping in Harv's gmail, his Yahoo bounced)\n\nOn Fri, Sep 26, 2025 at 5:13 PM, Ryan Williams <ryan@380nwk.org>\nwrote:\nAttaching the PDF proposal",
+    "preview": "(swapping in Harv's gmail, his Yahoo bounced)"
+  },
+  {
+    "name": "Outlook reply: From/Sent header starts the history",
+    "text": "Thank you all for the photos. I will provide to our team 😊\n\nFrom: Ryan Williams\nSent: Wednesday, September 17, 2025 1:56 PM\nTo: Kim Antonio\nLooping in Kim",
+    "preview": "Thank you all for the photos. I will provide to our team 😊"
+  },
+  {
+    "name": "plain-text quoting and line breaks",
+    "text": "Sounds good, thanks!\nJFYI, I'm on the board.\n> earlier text\n",
+    "own": "Sounds good, thanks!\nJFYI, I'm on the board.\n",
+    "preview": "Sounds good, thanks! JFYI, I'm on the board."
+  },
+  {
+    "name": "a message that is only history keeps its full text",
+    "text": "On Mon, Sep 1, 2025, Pat wrote:\n> hi",
+    "preview": "On Mon, Sep 1, 2025, Pat wrote: > hi"
+  }
+]

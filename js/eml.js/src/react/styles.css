@@ -1,0 +1,221 @@
+/* eml.js/react: thread and thread-list chrome. Message bodies are styled inside their shadow roots (`renderBody`).
+ * Theme by overriding the `--eml-*` variables; `data-eml-dark` (the components' `dark` prop) switches to dark defaults.
+ * The defaults have zero specificity (`:where`), so any host rule setting a variable wins. */
+
+:where(.eml-thread, .eml-thread-list, .eml-tooltip, .eml-body) {
+  --eml-bg: #ffffff;
+  --eml-bg-hover: #f3f5f8;
+  --eml-bg-muted: #eef1f4;
+  --eml-border: #d0d7de;
+  --eml-text: #1f2328;
+  --eml-text-secondary: #656d76;
+  --eml-text-muted: #8b949e;
+  --eml-accent: #0969da;
+  --eml-error: #cf222e;
+  --eml-radius: 8px;
+  --eml-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  --eml-font-size: 15px;
+  --eml-font-size-sm: 13px;
+  color: var(--eml-text);
+  font-size: var(--eml-font-size);
+}
+
+:where(.eml-thread[data-eml-dark], .eml-thread-list[data-eml-dark], .eml-tooltip[data-eml-dark], .eml-body[data-eml-dark]) {
+  --eml-bg: #252525;
+  --eml-bg-hover: #2f2f2f;
+  --eml-bg-muted: #333333;
+  --eml-border: #444444;
+  --eml-text: #f0f0f0;
+  --eml-text-secondary: #cccccc;
+  --eml-text-muted: #999999;
+  --eml-accent: #6cb6ff;
+  --eml-error: #ff7b72;
+  --eml-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.eml-thread button, .eml-thread-list button { font: inherit; }
+
+/* Thread */
+
+.eml-thread-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--eml-border);
+}
+.eml-thread-subject { flex: 1; margin: 0; font-size: 1.5em; line-height: 1.25; color: var(--eml-text); }
+.eml-thread-count {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: var(--eml-bg-muted);
+  color: var(--eml-text-secondary);
+  font-size: var(--eml-font-size-sm);
+}
+.eml-thread-controls { display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 8px; }
+.eml-thread-controls button, .eml-load-remote, .eml-copy-link, .eml-load-more {
+  padding: 3px 10px;
+  border: 1px solid var(--eml-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--eml-text-secondary);
+  font-size: var(--eml-font-size-sm);
+  cursor: pointer;
+}
+.eml-thread-controls button:hover, .eml-load-remote:hover, .eml-copy-link:hover, .eml-load-more:hover { background: var(--eml-bg-hover); }
+
+.eml-messages { display: flex; flex-direction: column; gap: 8px; }
+
+.eml-message {
+  background: var(--eml-bg);
+  border: 1px solid var(--eml-border);
+  border-radius: var(--eml-radius);
+  overflow: hidden;
+  transition: box-shadow 0.2s;
+}
+.eml-message:hover { box-shadow: var(--eml-shadow); }
+
+.eml-message-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.eml-message-header:hover { background: var(--eml-bg-hover); }
+.eml-message[data-open] > .eml-message-header { border-bottom: 1px solid var(--eml-border); }
+
+.eml-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: hsl(var(--eml-avatar-hue, 210) 45% 45%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.eml-message-summary { display: flex; flex: 1; align-items: baseline; gap: 10px; min-width: 0; }
+.eml-sender { flex-shrink: 0; font-weight: 600; }
+.eml-snippet, .eml-row-snippet {
+  overflow: hidden;
+  color: var(--eml-text-muted);
+  font-size: var(--eml-font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eml-attachment-flag { flex-shrink: 0; font-size: var(--eml-font-size-sm); }
+.eml-date, .eml-row-date { flex-shrink: 0; color: var(--eml-text-secondary); font-size: var(--eml-font-size-sm); }
+
+.eml-message-content { padding: 12px 16px 16px; }
+
+.eml-meta {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--eml-border);
+  color: var(--eml-text-secondary);
+  font-size: var(--eml-font-size-sm);
+}
+.eml-meta-addresses { cursor: pointer; }
+.eml-addresses { display: flex; gap: 8px; margin-bottom: 3px; }
+.eml-addresses-label { flex-shrink: 0; min-width: 36px; color: var(--eml-text-muted); }
+.eml-addresses-list { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eml-addresses[data-full] .eml-addresses-list { white-space: normal; }
+.eml-address { color: var(--eml-text); cursor: default; border-radius: 3px; }
+.eml-address:hover .eml-address-name, .eml-address:focus-visible .eml-address-name { text-decoration: underline; }
+.eml-address-addr { color: var(--eml-text-muted); }
+.eml-meta-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+.eml-meta-date { color: var(--eml-text-muted); }
+.eml-actions { display: inline-flex; gap: 8px; }
+
+.eml-body { min-width: 0; }
+.eml-load-remote { margin-bottom: 8px; }
+.eml-status { padding: 12px; color: var(--eml-text-muted); text-align: center; }
+.eml-error { color: var(--eml-error); }
+
+.eml-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--eml-border);
+  list-style: none;
+}
+.eml-attachment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid var(--eml-border);
+  border-radius: 6px;
+  color: var(--eml-text);
+  text-decoration: none;
+}
+a.eml-attachment:hover { background: var(--eml-bg-hover); }
+.eml-attachment-thumb { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; }
+.eml-attachment-icon { font-size: 22px; }
+.eml-attachment-info { display: flex; flex-direction: column; min-width: 0; }
+.eml-attachment-name { overflow: hidden; font-size: var(--eml-font-size-sm); text-overflow: ellipsis; white-space: nowrap; }
+.eml-attachment-size { color: var(--eml-text-muted); font-size: 12px; }
+
+/* Address tooltip (portaled outside the thread) */
+
+.eml-tooltip {
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--eml-border);
+  border-radius: 6px;
+  background: var(--eml-bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  font-size: var(--eml-font-size-sm);
+}
+.eml-tooltip-name { font-weight: 500; }
+.eml-tooltip-addr { color: var(--eml-text-muted); }
+.eml-tooltip-copy { padding: 2px 4px; border: none; background: none; color: var(--eml-text-muted); cursor: pointer; }
+.eml-tooltip-copy:hover { color: var(--eml-accent); }
+
+/* Thread list */
+
+.eml-thread-rows { margin: 0; padding: 0; border: 1px solid var(--eml-border); border-radius: var(--eml-radius); list-style: none; overflow: hidden; }
+.eml-row + .eml-row { border-top: 1px solid var(--eml-border); }
+.eml-row-link {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 14px;
+  border: none;
+  background: var(--eml-bg);
+  color: var(--eml-text);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.eml-row-link:hover { background: var(--eml-bg-hover); }
+.eml-row[data-selected] .eml-row-link { background: var(--eml-bg-muted); }
+.eml-row-who { display: flex; flex-shrink: 0; gap: 6px; width: 200px; font-weight: 600; white-space: nowrap; }
+.eml-row-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.eml-row-count { flex-shrink: 0; color: var(--eml-text-muted); font-weight: 400; }
+.eml-row-what { display: flex; flex: 1; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.eml-row-subject { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.eml-thread-list-empty { color: var(--eml-text-muted); }
+.eml-load-more { display: block; margin: 12px auto 0; }
+
+@media (max-width: 600px) {
+  .eml-row-link { flex-wrap: wrap; }
+  .eml-row-who { width: auto; flex: 1; }
+  .eml-row-what { flex-basis: 100%; order: 3; }
+  .eml-snippet { display: none; }
+}

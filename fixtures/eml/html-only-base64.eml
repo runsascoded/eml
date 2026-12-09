@@ -1,0 +1,10 @@
+Message-ID: <html1@example.invalid>
+Date: Fri, 04 Dec 2026 23:45:00 -0800
+From: Jo <jo@example.invalid>
+To: Board: pat@example.invalid, sam@mgmt.invalid;
+Subject: A subject long enough that
+ it was folded
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PHA+Q2Fmw6kgbWVldGluZyBtb3ZlZCB0byA8Yj5UaHVyc2RheTwvYj4uPC9wPg==

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "Gmail reply: the quote and signature are dropped",
+    "html": "<div>Thanks!</div><div class=\"gmail_signature\">--<br>Pat</div><div class=\"gmail_quote\">On Mon, Pat wrote:<blockquote>hi</blockquote></div>",
+    "preview": "Thanks!"
+  },
+  {
+    "name": "Gmail bare forward: the forwarded text, without its header",
+    "html": "<div class=\"gmail_quote\"><div class=\"gmail_attr\">---------- Forwarded message ---------<br>From: Kim &lt;k@x.invalid&gt;<br>Date: Wed, Sep 17, 2025<br>Subject: 608<br>To: Ryan<br></div><br><br><div>Please see the attached proposal.</div></div>",
+    "preview": "Please see the attached proposal."
+  },
+  {
+    "name": "Gmail forward with a note: the note",
+    "html": "<div>FYI, see below</div><div class=\"gmail_quote\">---------- Forwarded message ---------<br>From: Pat<br><br>I found water damage.</div>",
+    "preview": "FYI, see below"
+  },
+  {
+    "name": "blocks and line breaks become spaces",
+    "html": "<p>Line one</p><p>Line two<br>three</p>",
+    "preview": "Line one Line two three"
+  },
+  {
+    "name": "Apple Mail reply: the cited quote is dropped",
+    "html": "<div>Sounds good.</div><div><br><blockquote type=\"cite\"><div>On Sep 1, 2025, at 9:00 AM, Pat &lt;p@x.invalid&gt; wrote:</div><div>Can we meet Friday?</div></blockquote></div>",
+    "preview": "Sounds good."
+  },
+  {
+    "name": "Apple Mail forward with a note: the note",
+    "html": "<div>Passing this along.</div><div><br><div>Begin forwarded message:</div><br><blockquote type=\"cite\"><div><b>From:</b> Kim</div><div>The proposal is attached.</div></blockquote></div>",
+    "preview": "Passing this along."
+  },
+  {
+    "name": "Outlook reply: the From/Sent header starts the history",
+    "html": "<div class=\"WordSection1\"><p class=\"MsoNormal\">Will do, thanks.</p><div id=\"divRplyFwdMsg\"><b>From:</b> Pat Board<br><b>Sent:</b> Monday, September 1, 2025 9:00 AM<br><b>To:</b> Sam<br><b>Subject:</b> RE: Leak</div><p>Please fix the leak.</p></div>",
+    "preview": "Will do, thanks."
+  },
+  {
+    "name": "Yahoo reply: the quoted block is dropped",
+    "html": "<div>Approved.</div><div id=\"yahoo_quoted_123\" class=\"yahoo_quoted\"><div>On Monday, Pat wrote:</div><div>Approve?</div></div>",
+    "preview": "Approved."
+  },
+  {
+    "name": "head styles, entities and non-breaking spaces",
+    "html": "<html><head><style>p { color: red }</style><title>T</title></head><body><p>Caf&eacute;&nbsp;&amp; bar &lt;3</p></body></html>",
+    "preview": "Café & bar <3"
+  },
+  {
+    "name": "no HTML: the text part's rules apply",
+    "html": null,
+    "text": "Sounds good, thanks!\n> earlier text\n",
+    "preview": "Sounds good, thanks!"
+  },
+  {
+    "name": "an HTML message that is all quote keeps its full text (as a text one does)",
+    "html": "<div class=\"gmail_quote\">On Mon, Pat wrote:<blockquote>hi</blockquote></div>",
+    "preview": "On Mon, Pat wrote: hi"
+  }
+]

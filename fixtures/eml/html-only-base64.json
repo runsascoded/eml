@@ -1,0 +1,24 @@
+{
+  "id": "html-only-base64",
+  "messageId": "<html1@example.invalid>",
+  "sentAt": "2026-12-05T07:45:00Z",
+  "from": {
+    "name": "Jo",
+    "addr": "jo@example.invalid"
+  },
+  "to": [
+    {
+      "name": null,
+      "addr": "pat@example.invalid"
+    },
+    {
+      "name": null,
+      "addr": "sam@mgmt.invalid"
+    }
+  ],
+  "cc": [],
+  "subject": "A subject long enough that it was folded",
+  "html": "<p>Café meeting moved to <b>Thursday</b>.</p>",
+  "text": null,
+  "attachments": []
+}

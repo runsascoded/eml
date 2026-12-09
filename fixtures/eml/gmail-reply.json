@@ -1,0 +1,34 @@
+{
+  "id": "gmail-reply",
+  "messageId": "<reply1@mail.example.invalid>",
+  "sentAt": "2026-12-01T15:15:30Z",
+  "from": {
+    "name": "Pat Board",
+    "addr": "pat@example.invalid"
+  },
+  "to": [
+    {
+      "name": "Sam Manager",
+      "addr": "sam@mgmt.invalid"
+    },
+    {
+      "name": null,
+      "addr": "board@example.invalid"
+    }
+  ],
+  "cc": [
+    {
+      "name": "Doe, Jane",
+      "addr": "jane@example.invalid"
+    }
+  ],
+  "subject": "Re: Leak into #608",
+  "html": "<div dir=\"ltr\">Thanks — Friday works.</div><div class=\"gmail_quote\"><div class=\"gmail_attr\">On Mon, Nov 30, 2026 at 9:00 AM Sam Manager &lt;sam@mgmt.invalid&gt; wrote:<br></div><blockquote class=\"gmail_quote\">A plumber can come Friday.</blockquote></div>",
+  "text": "Thanks — Friday works.\n\nOn Mon, Nov 30, 2026 at 9:00 AM Sam Manager <sam@mgmt.invalid> wrote:\n> A plumber can come Friday.",
+  "attachments": [],
+  "inReplyTo": "<orig1@mgmt.invalid>",
+  "references": [
+    "<root0@mgmt.invalid>",
+    "<orig1@mgmt.invalid>"
+  ]
+}

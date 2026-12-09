@@ -1,0 +1,20 @@
+{
+  "id": "google-group-via",
+  "messageId": "<via1@example.invalid>",
+  "sentAt": "2026-12-02T18:30:00Z",
+  "from": {
+    "name": "Pat Böard",
+    "addr": "pat@example.invalid"
+  },
+  "to": [
+    {
+      "name": null,
+      "addr": "board@googlegroups.com"
+    }
+  ],
+  "cc": [],
+  "subject": "Élevator update",
+  "html": null,
+  "text": "The elevator inspection passed.",
+  "attachments": []
+}

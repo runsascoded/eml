@@ -8,7 +8,12 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).parent.parent
 SCHEMA = json.loads((ROOT / "schema" / "thread.schema.json").read_text())
 VALIDATOR = Draft202012Validator(SCHEMA, format_checker=Draft202012Validator.FORMAT_CHECKER)
+PAGE_VALIDATOR = Draft202012Validator(
+    {"$ref": "#/$defs/ThreadPage", "$defs": SCHEMA["$defs"]},
+    format_checker=Draft202012Validator.FORMAT_CHECKER,
+)
 FIXTURES = sorted((ROOT / "fixtures" / "threads").glob("*.json"))
+PAGES = sorted((ROOT / "fixtures" / "thread-pages").glob("*.json"))
 
 
 def errors(thread: dict) -> list[tuple[list, str]]:
@@ -26,6 +31,11 @@ def test_schema_is_valid():
 @pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
 def test_fixture_matches_schema(path: Path):
     assert errors(json.loads(path.read_text())) == []
+
+
+@pytest.mark.parametrize("path", PAGES, ids=lambda p: p.name)
+def test_page_matches_schema(path: Path):
+    assert [e.message for e in PAGE_VALIDATOR.iter_errors(json.loads(path.read_text()))] == []
 
 
 def test_missing_sender_is_rejected():

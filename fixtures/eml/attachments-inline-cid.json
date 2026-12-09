@@ -1,0 +1,33 @@
+{
+  "id": "attachments-inline-cid",
+  "messageId": "<att1@example.invalid>",
+  "sentAt": "2026-12-03T08:00:00Z",
+  "from": {
+    "name": "Sam Manager",
+    "addr": "sam@mgmt.invalid"
+  },
+  "to": [
+    {
+      "name": "Pat Board",
+      "addr": "pat@example.invalid"
+    }
+  ],
+  "cc": [],
+  "subject": "Invoice",
+  "html": "<p>Invoice attached.</p><img src=\"cid:logo123\" alt=\"Logo\">",
+  "text": "Invoice attached.",
+  "attachments": [
+    {
+      "name": "logo.png",
+      "size": 15,
+      "contentType": "image/png",
+      "contentId": "logo123",
+      "inline": true
+    },
+    {
+      "name": "Invoice 1.pdf",
+      "size": 13,
+      "contentType": "application/pdf"
+    }
+  ]
+}

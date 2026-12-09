@@ -21,6 +21,10 @@ export interface Attachment {
   /** Where the attachment can be fetched; absent when the host only lists it. */
   url?: string
   thumbnailUrl?: string
+  /** The part's `Content-ID` (without `<>`), for resolving `cid:` references in the HTML. */
+  contentId?: string
+  /** Shown in the body (its `cid:` is referenced there), so not listed with the attachments. */
+  inline?: boolean
 }
 
 /** A message's content, served inline on a `Message` or separately (lazily) by a host's `loadBody`. */
@@ -63,6 +67,30 @@ export interface Thread {
   lastAt: string
   /** In send order. */
   messages: Message[]
+}
+
+/** A thread in a list or search results: enough for a row, without its messages. */
+export interface ThreadSummary {
+  id: string
+  subject: string | null
+  firstAt: string
+  lastAt: string
+  /** Messages in the thread. */
+  count: number
+  /** Senders, in the order they first wrote. */
+  participants: Address[]
+  /** Preview of the latest message, or of the search hit. */
+  snippet?: string
+  hasAttachments?: boolean
+}
+
+/** One page of a thread list or search. */
+export interface ThreadPage {
+  threads: ThreadSummary[]
+  /** Total matching threads, when the host knows it cheaply. */
+  total?: number
+  /** Opaque cursor for the next page; absent or null at the end. */
+  next?: string | null
 }
 
 /** Whether a message's body is inline (else the host loads it). */

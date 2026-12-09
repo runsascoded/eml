@@ -1,0 +1,44 @@
+Message-ID: <att1@example.invalid>
+Date: Thu, 03 Dec 2026 09:00:00 +0100
+From: Sam Manager <sam@mgmt.invalid>
+To: Pat Board <pat@example.invalid>
+Subject: Invoice
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mix"
+
+--mix
+Content-Type: multipart/related; boundary="rel"
+
+--rel
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=us-ascii
+
+Invoice attached.
+
+--alt
+Content-Type: text/html; charset=us-ascii
+
+<p>Invoice attached.</p><img src="cid:logo123" alt="Logo">
+
+--alt--
+
+--rel
+Content-Type: image/png; name="logo.png"
+Content-Disposition: inline; filename="logo.png"
+Content-ID: <logo123>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgpmYWtlcG5n
+
+--rel--
+
+--mix
+Content-Type: application/pdf; name="Invoice 1.pdf"
+Content-Disposition: attachment; filename="Invoice 1.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgdGVzdA==
+
+--mix--

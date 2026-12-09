@@ -23,7 +23,9 @@
         "size": { "type": "integer", "minimum": 0 },
         "contentType": { "type": "string" },
         "url": { "type": "string" },
-        "thumbnailUrl": { "type": "string" }
+        "thumbnailUrl": { "type": "string" },
+        "contentId": { "type": "string" },
+        "inline": { "type": "boolean" }
       }
     },
     "Body": {
@@ -55,6 +57,31 @@
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "inReplyTo": { "type": "string" },
         "references": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ThreadSummary": {
+      "type": "object",
+      "required": ["id", "subject", "firstAt", "lastAt", "count", "participants"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "subject": { "type": ["string", "null"] },
+        "firstAt": { "type": "string", "format": "date-time" },
+        "lastAt": { "type": "string", "format": "date-time" },
+        "count": { "type": "integer", "minimum": 1 },
+        "participants": { "type": "array", "items": { "$ref": "#/$defs/Address" } },
+        "snippet": { "type": "string" },
+        "hasAttachments": { "type": "boolean" }
+      }
+    },
+    "ThreadPage": {
+      "type": "object",
+      "required": ["threads"],
+      "additionalProperties": false,
+      "properties": {
+        "threads": { "type": "array", "items": { "$ref": "#/$defs/ThreadSummary" } },
+        "total": { "type": "integer", "minimum": 0 },
+        "next": { "type": ["string", "null"] }
       }
     },
     "Thread": {
