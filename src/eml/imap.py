@@ -39,6 +39,16 @@ class EmailInfo:
 
 
 @dataclass
+class ServerMessage:
+    """What a server says about a message, without its content."""
+    uid: int
+    flags: list[str]
+    size: int
+    message_id: str | None
+    date: datetime | None
+
+
+@dataclass
 class FilterConfig:
     """Email filter configuration."""
     addresses: list[str] = field(default_factory=list)
@@ -320,6 +330,40 @@ class IMAPClient:
                 if uid and flags and date:  # else an unsolicited update, not an answer to this FETCH
                     state[int(uid[1])] = (flags[1].decode().split(), date[1].decode().strip())
         return state
+
+    def fetch_overview(self, uids: list[bytes | int], batch_size: int = 1000) -> list[ServerMessage]:
+        """Flags, size, Message-ID and date of messages in the selected folder."""
+        out = []
+        ordered = sorted(int(uid) for uid in uids)
+        for i in range(0, len(ordered), batch_size):
+            uid_set = ",".join(map(str, ordered[i:i + batch_size]))
+            typ, data = self.conn.uid("FETCH", uid_set, "(FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE)])")
+            if typ != "OK":
+                raise RuntimeError(f"Failed to fetch message overviews: {data}")
+            for item, after in zip(data, [*data[1:], None]):
+                if not isinstance(item, tuple):
+                    continue
+                attrs = item[0] + (after if isinstance(after, bytes) else b"")  # attributes may follow the header literal
+                headers = email.message_from_bytes(item[1])
+                try:
+                    date = parsedate_to_datetime(headers["Date"]) if headers["Date"] else None
+                except ValueError:
+                    date = None
+                out.append(ServerMessage(
+                    uid=int(re.search(rb"UID (\d+)", attrs)[1]),
+                    flags=re.search(rb"FLAGS \(([^)]*)\)", attrs)[1].decode().split(),
+                    size=int(re.search(rb"RFC822\.SIZE (\d+)", attrs)[1]),
+                    message_id=str(headers["Message-ID"] or "").strip() or None,
+                    date=date,
+                ))
+        return out
+
+    def add_flag(self, uids: list[int], flag: str, batch_size: int = 1000) -> None:
+        """Set a flag on messages in the selected folder (selected with `readonly=False`)."""
+        for i in range(0, len(uids), batch_size):
+            typ, data = self.conn.uid("STORE", ",".join(map(str, uids[i:i + batch_size])), "+FLAGS.SILENT", f"({flag})")
+            if typ != "OK":
+                raise RuntimeError(f"Failed to set {flag}: {data}")
 
     def fetch_message_ids_batch(self, uids: list[bytes | int], batch_size: int = 500) -> dict[int, str]:
         """Batch fetch Message-IDs for multiple UIDs.

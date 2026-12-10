@@ -3,7 +3,7 @@ import email
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 
-from eml.imap import EmailInfo
+from eml.imap import EmailInfo, ServerMessage
 
 
 @dataclass
@@ -67,7 +67,7 @@ class FakeServer:
                 return True
 
             def select_folder(self, folder: str, readonly: bool = True) -> tuple[int, int]:
-                self.selected = server.folders[folder]
+                self.selected, self.readonly = server.folders[folder], readonly
                 return len(self.selected), 1
 
             def search(self, criteria: str) -> list[bytes]:
@@ -75,6 +75,19 @@ class FakeServer:
 
             def fetch_state(self, uids) -> dict[int, tuple[list[str], str | None]]:
                 return {int(uid): (sorted(self.selected[int(uid)].flags), self.selected[int(uid)].internal_date) for uid in uids}
+
+            def fetch_overview(self, uids) -> list[ServerMessage]:
+                out = []
+                for uid in map(int, uids):
+                    m, h = self.selected[uid], email.message_from_bytes(self.selected[uid].raw)
+                    out.append(ServerMessage(uid, sorted(m.flags), len(m.raw), h["Message-ID"], parsedate_to_datetime(h["Date"]) if h["Date"] else None))
+                return out
+
+            def add_flag(self, uids: list[int], flag: str):
+                if self.readonly:
+                    raise RuntimeError("folder is read-only")
+                for uid in uids:
+                    self.selected[uid].flags.add(flag)
 
             def fetch_info(self, uid) -> EmailInfo:
                 server.command()

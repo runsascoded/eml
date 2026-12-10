@@ -4,6 +4,7 @@ This package organizes CLI commands into modules:
 - account.py: Account management (add, ls, rm, rename)
 - pull.py: Pull emails from IMAP
 - push.py: Push emails to IMAP
+- flags.py: Read/starred/answered state of messages already pushed
 - status.py: Status, web dashboard, stats
 - index_cmds.py: Index, backfill, uids, fsck
 - attachments.py: Attachment manipulation
@@ -19,6 +20,7 @@ from .utils import AliasGroup
 # Import command groups and commands
 from .account import account
 from .attachments import attachments
+from .flags import flags
 from .index_cmds import fsck, index, uids
 from .migrate_db import rebuild_index
 from .misc import convert, folders, init, ingest, ls, tags
@@ -53,6 +55,7 @@ main.add_command(attachments)
 
 # Register individual commands
 main.add_command(convert)
+main.add_command(flags)
 main.add_command(folders)
 main.add_command(fsck)
 main.add_command(index)
@@ -77,6 +80,7 @@ __all__ = [
     'account',
     'attachments',
     'convert',
+    'flags',
     'folders',
     'fsck',
     'index',

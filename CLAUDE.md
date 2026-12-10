@@ -24,6 +24,8 @@ Project structure:
 - `src/eml/layouts/` - `StorageLayout` protocol, `TreeLayout`, `SqliteLayout`
 - `src/eml/layouts/path_template.py` - `PathTemplate` for flexible file paths
 - `src/eml/imap.py` - `GmailClient`, `ZohoClient`, `IMAPClient`
+- `src/eml/files.py` - `iter_eml_files`: the one way to scan for messages (skips macOS `._*` companions, `.eml/`, `.git/`)
+- `src/eml/cli/flags.py` - `eml flags`: read/starred state for messages already pushed (`push` sends it with new ones)
 - `src/eml/web.py` - FastAPI backend (`eml web`); wire-format routes `/api/threads`, `/api/threads/{slug}`, `/api/messages/{id}` (+ `/thread`)
 - `src/eml/wire.py` - index rows / `.eml` files → wire format; `src/eml/message.py` - MIME → `Message` (twin of `eml.js/parse`); `src/eml/preview.py` - previews (twin of `previewText`)
 - `ui/` - React frontend (Vite, TypeScript); consumes `eml.js` via `workspace:*`. Routes: `/thread/<slug>` (`<Thread>`), `/threads?q=` (`<ThreadList>`), `/m/<id>` permalinks. `EML_API=http://127.0.0.1:<port>` points its `/api` proxy elsewhere (8765 may be taken)
@@ -79,6 +81,8 @@ Legacy `tree:*` names still work (`tree:month` → `monthly`).
 - `@require_init` decorator for commands needing `.eml/`
 
 ## Testing
+
+`tests/fake_imap.py` is an in-memory IMAP server, and `tests/project.py` a project that pushes to it; `tests/test_imap_e2e.py` needs GreenMail (skipped if it's not running).
 
 ```bash
 pytest tests/ -v                # run all tests

@@ -1,7 +1,9 @@
 """`IMAPClient` methods against canned server responses."""
+from datetime import datetime, timezone
+
 from pytest import raises
 
-from eml.imap import IMAPClient
+from eml.imap import IMAPClient, ServerMessage
 
 
 class StubConn:
@@ -49,3 +51,14 @@ def test_create_folder_failure():
     c, _ = client(LIST, ("NO", [b"[CANNOT] Invalid folder name"]))
     with raises(RuntimeError, match=r"^Failed to create folder a//b: \[b'\[CANNOT\] Invalid folder name'\]$"):
         c.create_folder("a//b")
+
+
+def test_fetch_overview():
+    c, conn = client(("OK", [
+        (rb"1 (UID 3 RFC822.SIZE 120 FLAGS (\Seen) BODY[HEADER.FIELDS (MESSAGE-ID DATE)] {70}", b"Message-ID:\r\n <a@x.invalid>\r\nDate: Tue, 1 Dec 2026 10:00:00 +0000\r\n\r\n"), b")",
+        (rb"2 (UID 4 BODY[HEADER.FIELDS (MESSAGE-ID DATE)] {20}", b"Date: someday\r\n\r\n"), rb" FLAGS () RFC822.SIZE 99)",
+    ]))
+    assert c.fetch_overview([4, 3]) == [
+        ServerMessage(3, [r"\Seen"], 120, "<a@x.invalid>", datetime(2026, 12, 1, 10, tzinfo=timezone.utc)),
+        ServerMessage(4, [], 99, None, None),
+    ]
