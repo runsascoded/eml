@@ -163,6 +163,18 @@ class MessageVars:
         return result
 
 
+# What each date and hash variable renders as; any other variable is `[^/]*`
+VAR_PATTERNS = {
+    "folder": r"(?P<folder>.+)",
+    "yyyy": r"\d{4}",
+    **dict.fromkeys(["yy", "mm", "dd", "hh", "MM", "ss"], r"\d{2}"),
+    "hhmm": r"\d{4}",
+    "hhmmss": r"\d{6}",
+    "sha": r"[0-9a-f]{64}",
+    **{f"sha{n}": rf"[0-9a-f]{{{n}}}" for n in (2, 4, 8, 16, 32)},
+}
+
+
 class PathTemplate:
     """Template for generating storage paths from message metadata."""
 
@@ -176,6 +188,16 @@ class PathTemplate:
         self.original = template
         self.template_str = resolve_preset(template)
         self._template = Template(self.template_str)
+        self._path_re = re.compile(re.sub(
+            r"\\\$(?:\\\{(\w+)\\\}|(\w+))",
+            lambda m: VAR_PATTERNS.get(m[1] or m[2], r"[^/]*"),
+            re.escape(self.template_str),
+        )) if self.variables.count("folder") == 1 else None
+
+    def folder_of(self, path: str) -> str | None:
+        """The folder a path rendered by this template belongs to, or `None` if the path doesn't fit the template."""
+        m = self._path_re.fullmatch(path) if self._path_re else None
+        return m["folder"] if m else None
 
     @property
     def variables(self) -> list[str]:

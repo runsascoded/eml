@@ -189,6 +189,7 @@ def pull_folder(
             uid_list = [(int(u), None) for u in all_server_uids]
             uids_db.record_server_uids(account, src_folder, uidvalidity, uid_list)
             uids_db.record_server_folder(account, src_folder, uidvalidity, len(all_server_uids))
+            uids_db.record_server_state(account, src_folder, uidvalidity, client.fetch_state(all_server_uids))
             echo(f"Cached {len(all_server_uids):,} UIDs (TTL: {cache_ttl}m)")
 
         if full:
@@ -879,6 +880,7 @@ def pull(
                         uid_list = [(int(u), None) for u in all_server_uids]
                         worker_uids_db.record_server_uids(account, folder_name, uidvalidity, uid_list)
                         worker_uids_db.record_server_folder(account, folder_name, uidvalidity, len(all_server_uids))
+                        worker_uids_db.record_server_state(account, folder_name, uidvalidity, worker_client.fetch_state(all_server_uids))
                     if full:
                         uids = all_server_uids
                     else:

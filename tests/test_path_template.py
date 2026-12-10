@@ -225,3 +225,14 @@ class TestIntegration:
         assert parts[5].startswith("0930_")
         assert parts[5].endswith(".eml")
         assert "project_update" in parts[5]
+
+
+@pytest.mark.parametrize("template", [*PRESETS, "tree:year", "$folder/$yyyy/${sha16}.eml"])
+@pytest.mark.parametrize("folder", ["INBOX", "2007", "1_2015", "[Gmail]/All Mail"])
+def test_folder_of_inverts_render(template: str, folder: str):
+    path = PathTemplate(template).render_message(folder, b"raw", datetime(2007, 1, 2, 3, 4, 5), "Re: Roof", "pat@x.invalid")
+    assert PathTemplate(template).folder_of(path) == folder
+
+
+def test_folder_of_path_from_another_template():
+    assert PathTemplate("default").folder_of("INBOX/abcd1234_roof.eml") is None

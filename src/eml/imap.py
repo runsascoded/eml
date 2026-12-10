@@ -208,6 +208,14 @@ class IMAPClient:
             raise RuntimeError("Not connected")
         return self._conn
 
+    def create_folder(self, folder: str) -> None:
+        """Create a folder if it doesn't exist."""
+        if folder not in self.get_folder_names():
+            typ, data = self.conn.create(quote_folder(folder))
+            if typ != "OK" and b"ALREADYEXISTS" not in data[0]:
+                raise RuntimeError(f"Failed to create folder {folder}: {data}")
+            self._folder_names_cache = None
+
     def select_folder(self, folder: str, readonly: bool = True) -> tuple[int, int]:
         """Select a folder, return (message_count, uidvalidity)."""
         quoted = self._quote_folder(folder)
@@ -292,6 +300,26 @@ class IMAPClient:
             in_reply_to=msg.get("In-Reply-To", ""),
             references=msg.get("References", ""),
         )
+
+    def fetch_state(self, uids: list[bytes | int], batch_size: int = 5000) -> dict[int, tuple[list[str], str]]:
+        """Flags and `INTERNALDATE` (e.g. `17-Jul-1996 02:44:25 -0700`) of messages in the selected folder, by UID."""
+        state = {}
+        ordered = sorted(int(uid) for uid in uids)
+        for i in range(0, len(ordered), batch_size):
+            batch = ordered[i:i + batch_size]
+            typ, data = self.conn.uid("FETCH", f"{batch[0]}:{batch[-1]}", "(FLAGS INTERNALDATE)")
+            if typ != "OK":
+                raise RuntimeError(f"Failed to fetch flags: {data}")
+            for item in data:
+                if item is None:
+                    continue
+                uid, flags, date = (
+                    re.search(pattern, item)
+                    for pattern in (rb"UID (\d+)", rb"FLAGS \(([^)]*)\)", rb'INTERNALDATE "([^"]+)"')
+                )
+                if uid and flags and date:  # else an unsolicited update, not an answer to this FETCH
+                    state[int(uid[1])] = (flags[1].decode().split(), date[1].decode().strip())
+        return state
 
     def fetch_message_ids_batch(self, uids: list[bytes | int], batch_size: int = 500) -> dict[int, str]:
         """Batch fetch Message-IDs for multiple UIDs.
@@ -427,8 +455,3 @@ class ZohoClient(IMAPClient):
 
         typ, data = self.conn.append(folder, flags, internal_date, raw_message)
         return typ == "OK"
-
-    def create_folder(self, folder: str) -> bool:
-        """Create a folder if it doesn't exist."""
-        typ, data = self.conn.create(quote_folder(folder))
-        return typ == "OK" or b"ALREADYEXISTS" in (data[0] if data else b"")

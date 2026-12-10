@@ -135,6 +135,11 @@ class UidsDB:
                 PRIMARY KEY (account, folder)
             );
         """)
+        # Each message's flags (space-separated) and INTERNALDATE when the folder was last listed
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(server_uids)")}
+        for column in ("flags", "internal_date"):
+            if column not in columns:
+                self.conn.execute(f"ALTER TABLE server_uids ADD COLUMN {column} TEXT")
         self.conn.commit()
 
     # -------------------------------------------------------------------------
@@ -292,11 +297,42 @@ class UidsDB:
         """Record UIDs seen on server (with optional Message-IDs)."""
         now = datetime.now().isoformat()
         self.conn.executemany("""
-            INSERT OR REPLACE INTO server_uids
+            INSERT INTO server_uids
                 (account, folder, uidvalidity, uid, message_id, last_seen)
             VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO UPDATE SET
+                message_id = COALESCE(excluded.message_id, message_id),
+                last_seen = excluded.last_seen
         """, [(account, folder, uidvalidity, uid, mid, now) for uid, mid in uid_message_ids])
         self.conn.commit()
+
+    def record_server_state(
+        self,
+        account: str,
+        folder: str,
+        uidvalidity: int,
+        state: dict[int, tuple[list[str], str | None]],
+    ) -> None:
+        """Record the flags and INTERNALDATE (`IMAPClient.fetch_state`) of UIDs already in `server_uids`."""
+        self.conn.executemany("""
+            UPDATE server_uids SET flags = ?, internal_date = ?
+            WHERE account = ? AND folder = ? AND uidvalidity = ? AND uid = ?
+        """, [(" ".join(flags), date, account, folder, uidvalidity, uid) for uid, (flags, date) in state.items()])
+        self.conn.commit()
+
+    def get_source_state(self, exclude_account: str) -> dict[str, dict[str, tuple[list[str], str | None]]]:
+        """Last known state of pulled messages on the servers they came from: content hash → folder → (flags, INTERNALDATE).
+
+        Leaves out `exclude_account`: the one being pushed to, whose own state shouldn't be pushed back to it.
+        """
+        state: dict[str, dict[str, tuple[list[str], str | None]]] = {}
+        for row in self.conn.execute("""
+            SELECT p.content_hash, p.folder, s.flags, s.internal_date
+            FROM pulled_uids p JOIN server_uids s USING (account, folder, uidvalidity, uid)
+            WHERE p.account != ? AND s.flags IS NOT NULL
+        """, (exclude_account,)):
+            state.setdefault(row["content_hash"], {})[row["folder"]] = (row["flags"].split(), row["internal_date"])
+        return state
 
     def record_server_folder(
         self,

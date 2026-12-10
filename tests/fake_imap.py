@@ -73,6 +73,9 @@ class FakeServer:
             def search(self, criteria: str) -> list[bytes]:
                 return [str(uid).encode() for uid in self.selected]
 
+            def fetch_state(self, uids) -> dict[int, tuple[list[str], str | None]]:
+                return {int(uid): (sorted(self.selected[int(uid)].flags), self.selected[int(uid)].internal_date) for uid in uids}
+
             def fetch_info(self, uid) -> EmailInfo:
                 server.command()
                 msg = email.message_from_bytes(self.selected[int(uid)].raw)

@@ -3,6 +3,7 @@
 import email
 import email.utils
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from email.message import Message
 from pathlib import Path
@@ -175,8 +176,12 @@ class TreeLayout:
     def _extract_folder(self, rel_path: Path) -> str:
         """Extract IMAP folder from relative path.
 
-        For path like 'INBOX/2024/01/a1b2c3d4_meeting.eml', returns 'INBOX'.
+        For path like 'INBOX/2024/01/a1b2c3d4_meeting.eml', returns 'INBOX'. Paths that don't fit the project's
+        template (e.g. from an earlier one) are split at the first part that looks like a date or hash.
         """
+        folder = self._template.folder_of(rel_path.as_posix())
+        if folder:
+            return folder
         parts = rel_path.parts[:-1]  # Remove filename
         if not parts:
             return "INBOX"
@@ -384,36 +389,14 @@ class TreeLayout:
     def folders(self) -> list[str]:
         """Get list of unique folder names in storage.
 
-        Uses index.db if available, otherwise scans directory structure.
-        Returns folders sorted alphabetically.
+        Uses index.db if it has any files, otherwise scans the directory tree.
         """
-        # Try index.db first (faster) - extract folder from first path component
+        paths: list[str | Path] = []
         index_path = self._root / ".eml" / "index.db"
         if index_path.exists():
-            try:
-                conn = sqlite3.connect(index_path)
-                # Extract folder as first path component (before first '/')
-                cur = conn.execute("""
-                    SELECT DISTINCT
-                        CASE
-                            WHEN instr(path, '/') > 0
-                            THEN substr(path, 1, instr(path, '/') - 1)
-                            ELSE path
-                        END as folder
-                    FROM files
-                    ORDER BY folder
-                """)
-                folders = [row[0] for row in cur]
-                conn.close()
-                if folders:
-                    return folders
-            except Exception:
-                pass
-
-        # Fall back to scanning directories
-        folders = set()
-        for eml_path in iter_eml_files(self._root):
-            rel_path = eml_path.relative_to(self._root)
-            folder = self._extract_folder(rel_path)
-            folders.add(folder)
-        return sorted(folders)
+            with closing(sqlite3.connect(index_path)) as conn:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'files'").fetchone():
+                    paths = [path for path, in conn.execute("SELECT path FROM files")]
+        if not paths:
+            paths = [path.relative_to(self._root) for path in iter_eml_files(self._root)]
+        return sorted({self._extract_folder(Path(path)) for path in paths})
