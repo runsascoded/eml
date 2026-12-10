@@ -30,6 +30,7 @@ from ..config import (
     load_config,
     save_config,
 )
+from ..files import iter_eml_files
 from ..imap import EmailInfo, FilterConfig, GmailClient, IMAPClient, ZohoClient
 from ..layouts import PRESETS, SqliteLayout, TreeLayout, resolve_preset
 from ..migrate import EmailMigrator, MigrationConfig
@@ -481,18 +482,17 @@ def convert(dry_run: bool, delete_old: bool, target_layout: str):
         else:
             # Delete .eml files (but not .eml/ directory)
             deleted = 0
-            for eml_file in root.rglob("*.eml"):
-                if ".eml" not in eml_file.parts[:-1]:  # Skip .eml/ dir
-                    eml_file.unlink()
-                    deleted += 1
-                    # Remove empty parent dirs
-                    parent = eml_file.parent
-                    while parent != root:
-                        try:
-                            parent.rmdir()
-                            parent = parent.parent
-                        except OSError:
-                            break
+            for eml_file in list(iter_eml_files(root)):
+                eml_file.unlink()
+                deleted += 1
+                # Remove empty parent dirs
+                parent = eml_file.parent
+                while parent != root:
+                    try:
+                        parent.rmdir()
+                        parent = parent.parent
+                    except OSError:
+                        break
             echo(f"Deleted: {deleted:,} .eml files")
 
     # Cleanup

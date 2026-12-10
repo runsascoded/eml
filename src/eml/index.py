@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Iterator
 
 
+from .files import is_eml_path, iter_eml_files
 from .layouts.path_template import content_hash
 
 
@@ -714,14 +715,7 @@ class FileIndex:
         self.clear()
 
         # Find all .eml files
-        eml_files = []
-        for eml_path in self._root.rglob("*.eml"):
-            # Skip directories and .eml directory contents
-            if not eml_path.is_file():
-                continue
-            if ".eml" in eml_path.parts[:-1]:
-                continue
-            eml_files.append(eml_path)
+        eml_files = list(iter_eml_files(self._root))
 
         total = len(eml_files)
         indexed = 0
@@ -851,7 +845,7 @@ class FileIndex:
                 if not path:
                     continue
                 full_path = self._root / path
-                if full_path.exists() and not self.get_by_path(path):
+                if is_eml_path(path) and full_path.exists() and not self.get_by_path(path):
                     try:
                         if self._index_file(full_path):
                             added += 1

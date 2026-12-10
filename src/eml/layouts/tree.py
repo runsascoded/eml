@@ -8,6 +8,7 @@ from email.message import Message
 from pathlib import Path
 from typing import Iterator
 
+from ..files import iter_eml_files
 from .base import StorageLayout, StoredMessage
 from .path_template import PathTemplate, MessageVars, content_hash
 
@@ -105,10 +106,7 @@ class TreeLayout:
         mid_index: dict[str, Path] = {}
         hash_index: dict[str, Path] = {}
 
-        for eml_path in self._root.rglob("*.eml"):
-            # Skip .eml directory
-            if ".eml" in eml_path.parts[:-1]:
-                continue
+        for eml_path in iter_eml_files(self._root):
             try:
                 raw = eml_path.read_bytes()
                 msg = email.message_from_bytes(raw)
@@ -259,11 +257,7 @@ class TreeLayout:
         else:
             search_root = self._root
 
-        for eml_path in search_root.rglob("*.eml"):
-            # Skip .eml directory
-            if ".eml" in eml_path.parts[:-1]:
-                continue
-
+        for eml_path in iter_eml_files(search_root):
             msg = self._parse_eml(eml_path)
             if not msg:
                 continue
@@ -380,11 +374,7 @@ class TreeLayout:
         # Fall back to scanning
         if folder:
             return sum(1 for _ in self.iter_messages(folder=folder))
-        count = 0
-        for eml_path in self._root.rglob("*.eml"):
-            if eml_path.is_file() and ".eml" not in eml_path.parts[:-1]:
-                count += 1
-        return count
+        return sum(1 for _ in iter_eml_files(self._root))
 
     def invalidate_index(self) -> None:
         """Clear cached index (e.g., after external changes)."""
@@ -422,9 +412,7 @@ class TreeLayout:
 
         # Fall back to scanning directories
         folders = set()
-        for eml_path in self._root.rglob("*.eml"):
-            if ".eml" in eml_path.parts[:-1]:
-                continue
+        for eml_path in iter_eml_files(self._root):
             rel_path = eml_path.relative_to(self._root)
             folder = self._extract_folder(rel_path)
             folders.add(folder)

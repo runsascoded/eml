@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..config import get_eml_root
+from ..files import is_eml_file_name
 from ..storage import MessageStorage, get_msgs_db_path
 from ..syncs import get_syncs_db
 from ..uids import get_uids_db
@@ -63,7 +64,7 @@ def status(color: bool, folder: tuple[str, ...]):
             if top_folder not in folder_filter:
                 continue
         for fname in filenames:
-            if fname.endswith('.eml'):
+            if is_eml_file_name(fname):
                 path = os.path.join(dirpath, fname)
                 try:
                     mtime = os.stat(path).st_mtime

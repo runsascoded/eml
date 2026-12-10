@@ -19,6 +19,7 @@ from rich.progress import (
 )
 
 from ..config import AccountConfig, find_eml_root, get_eml_root, load_config
+from ..files import iter_eml_files
 from ..imap import GmailClient, IMAPClient, ZohoClient
 from ..uids import get_uids_db
 
@@ -120,8 +121,7 @@ def index(check_only: bool, workers: int | None, show_stats: bool, update_only: 
             echo(f"Building index ({num_workers} workers)...")
 
             # Count files first
-            file_count = sum(1 for _ in root.rglob("*.eml")
-                            if ".eml" not in _.parts[:-1])
+            file_count = sum(1 for _ in iter_eml_files(root))
 
             with Progress(
                 SpinnerColumn(),
@@ -314,7 +314,7 @@ def fsck(folder: str, output_json: bool, show_missing: bool, verbose: bool, acco
     local_folder_path = root / folder
     local_folder_count = 0
     if local_folder_path.exists():
-        local_folder_count = sum(1 for _ in local_folder_path.rglob("*.eml") if _.is_file())
+        local_folder_count = sum(1 for _ in iter_eml_files(local_folder_path))
 
     # Load or build index
     with FileIndex(eml_dir) as idx:

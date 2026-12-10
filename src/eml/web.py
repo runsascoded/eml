@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 import uvicorn
 
 from .config import get_eml_root, load_config
+from .files import iter_eml_files
 from .index import FileIndex, IndexedFile
 from .syncs import get_syncs_db
 from .thumbnails import get_or_create_thumbnail, is_supported_type
@@ -1213,7 +1214,7 @@ def api_fs_folders(account: str | None = None):
 
         for folder_path in root_folder_roots:
             folder_name = str(folder_path.relative_to(root))
-            eml_count = len(list(folder_path.rglob("*.eml")))
+            eml_count = sum(1 for _ in iter_eml_files(folder_path))
             if eml_count > 0:
                 folders.append({
                     "account": default_account,
@@ -1233,7 +1234,7 @@ def api_fs_folders(account: str | None = None):
             # Find folder roots (directories with YYYY children)
             for folder_path in _find_folder_roots(path):
                 folder_name = str(folder_path.relative_to(path))
-                eml_count = len(list(folder_path.rglob("*.eml")))
+                eml_count = sum(1 for _ in iter_eml_files(folder_path))
                 if eml_count > 0:
                     folders.append({
                         "account": acct,
@@ -1286,7 +1287,7 @@ def api_fs_emails(
         return JSONResponse({"error": "Folder not found"}, status_code=404)
 
     # Find all .eml files recursively
-    eml_files = list(folder_path.rglob("*.eml"))
+    eml_files = list(iter_eml_files(folder_path))
 
     # Sort files
     if sort == "date_desc":
