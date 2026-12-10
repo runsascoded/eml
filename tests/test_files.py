@@ -90,3 +90,13 @@ def test_convert_counts_only_messages(root: Path):
     result = CliRunner().invoke(main, ["convert", "flat"])
     flat = sorted(p.name.split("_", 1)[1] for p in (root / "INBOX").glob("*.eml"))
     assert [result.exit_code, flat] == [0, ["message_1.eml", "message_2.eml"]]
+
+
+def test_convert_delete_old_keeps_the_converted_files(root: Path):
+    (root / ".eml" / "config.yaml").write_text("layout: daily\n")
+    with FileIndex(root / ".eml") as db:
+        db.rebuild(workers=1)
+    result = CliRunner().invoke(main, ["convert", "--delete-old", "flat"])
+    assert [result.exit_code, sorted(m.subject for m in TreeLayout(root, "flat").iter_messages()), [p for p in PATHS if (root / p).exists()]] == [
+        0, ["Message 1", "Message 2"], [],
+    ]

@@ -30,7 +30,6 @@ from ..config import (
     load_config,
     save_config,
 )
-from ..files import iter_eml_files
 from ..imap import EmailInfo, FilterConfig, GmailClient, IMAPClient, ZohoClient
 from ..layouts import PRESETS, SqliteLayout, TreeLayout, resolve_preset
 from ..migrate import EmailMigrator, MigrationConfig
@@ -430,6 +429,7 @@ def convert(dry_run: bool, delete_old: bool, target_layout: str):
     console = Console()
     converted = 0
     failed = 0
+    replaced: list[Path] = []  # originals whose copies were written elsewhere
 
     with Progress(
         SpinnerColumn(),
@@ -444,7 +444,7 @@ def convert(dry_run: bool, delete_old: bool, target_layout: str):
 
         for msg in messages:
             try:
-                target.add_message(
+                new_path = target.add_message(
                     message_id=msg.message_id,
                     raw=msg.raw,
                     folder=msg.folder,
@@ -456,6 +456,8 @@ def convert(dry_run: bool, delete_old: bool, target_layout: str):
                     source_uid=msg.source_uid,
                 )
                 converted += 1
+                if msg.path and msg.path != new_path:
+                    replaced.append(msg.path)
             except Exception as e:
                 failed += 1
                 console.print(f"  [red]✗[/] {msg.message_id[:40]}: {e}")
@@ -480,11 +482,8 @@ def convert(dry_run: bool, delete_old: bool, target_layout: str):
                 old_db.unlink()
                 echo(f"Deleted: {old_db}")
         else:
-            # Delete .eml files (but not .eml/ directory)
-            deleted = 0
-            for eml_file in list(iter_eml_files(root)):
+            for eml_file in replaced:
                 eml_file.unlink()
-                deleted += 1
                 # Remove empty parent dirs
                 parent = eml_file.parent
                 while parent != root:
@@ -493,7 +492,7 @@ def convert(dry_run: bool, delete_old: bool, target_layout: str):
                         parent = parent.parent
                     except OSError:
                         break
-            echo(f"Deleted: {deleted:,} .eml files")
+            echo(f"Deleted: {len(replaced):,} .eml files")
 
     # Cleanup
     if hasattr(source, 'disconnect'):
