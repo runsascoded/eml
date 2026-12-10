@@ -8,7 +8,7 @@ import threading
 import time
 from collections import defaultdict
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from queue import Empty, Queue
@@ -129,7 +129,7 @@ class Candidate:
     message_id: str  # or `<{content hash}@content-hash>`, if it has none
     path: Path
     has_date: bool = True  # whether its `Date` header parses
-    flags: str | None = None  # IMAP flag list, e.g. `(\\Flagged \\Seen)`
+    flags: set[str] = field(default_factory=set)  # of `PORTABLE_FLAGS`
     source_date: datetime | None = None  # the source server's INTERNALDATE
     raw: bytes | None = None
     date: datetime | None = None
@@ -138,6 +138,10 @@ class Candidate:
 
 # The flags that mean the same on every server; `\\Recent` and `\\Deleted` don't carry over, nor do servers' own (`$Junk`, …)
 PORTABLE_FLAGS = {f.lower(): f for f in ["\\Answered", "\\Draft", "\\Flagged", "\\Seen"]}
+
+
+# Where the mailbox owner's own writing goes: always pushed as read, whatever the source server says
+OWN_FOLDERS = {"[Gmail]/Sent Mail", "[Gmail]/Drafts", "Sent", "Draft", "Drafts"}
 
 
 def indexed_candidates(root: Path, layout, account: str) -> dict[str, list[Candidate]]:
@@ -150,12 +154,11 @@ def indexed_candidates(root: Path, layout, account: str) -> dict[str, list[Candi
             folder = layout._extract_folder(Path(path))
             states = state.get(content_hash, {})
             flags, internal_date = states.get(folder) or next(iter(states.values()), ([], None))
-            portable = sorted({PORTABLE_FLAGS[f.lower()] for f in flags if f.lower() in PORTABLE_FLAGS})
             by_folder[folder].append(Candidate(
                 message_id=message_id or f"<{content_hash}@content-hash>",
                 path=root / path,
                 has_date=date is not None,
-                flags=f"({' '.join(portable)})" if portable else None,
+                flags={PORTABLE_FLAGS[f.lower()] for f in flags if f.lower() in PORTABLE_FLAGS},
                 source_date=datetime.strptime(internal_date, "%d-%b-%Y %H:%M:%S %z") if internal_date else None,
             ))
     return by_folder
@@ -187,6 +190,7 @@ def map_folder(src_folder: str, dst_type: str) -> str:
 @tag_option
 @option('-u', '--user', help="IMAP username (overrides account)")
 @option('-v', '--verbose', is_flag=True, help="Show each message")
+@option('-x', '--exclude-folder', 'exclude_folders', multiple=True, help="Skip this source folder (repeatable)")
 @argument('account', required=False)
 def push(
     allow_missing_dates: bool,
@@ -203,6 +207,7 @@ def push(
     tag: str | None,
     user: str | None,
     verbose: bool,
+    exclude_folders: tuple[str, ...],
     account: str | None,
 ):
     """Push emails from local storage to IMAP destination.
@@ -218,6 +223,7 @@ def push(
       eml push g                          # Push preserving folders
       eml push g -f INBOX                 # Push all to single folder
       eml push g -F Sent                  # Push only Sent folder (→ [Gmail]/Sent Mail)
+      eml push g -x Bulk                  # Push every folder but Bulk
       eml ps zoho -n                      # Dry run
       eml push zoho -l 10 -v              # Push 10, verbose
     """
@@ -306,14 +312,18 @@ def push(
             # Get list of folders to push
             if source_folder:
                 folders_to_push = [source_folder]
-                if local is not None and source_folder not in local:
-                    err(f"No local folder '{source_folder}'. Folders: {', '.join(sorted(local))}")
-                    sys.exit(1)
             elif hasattr(layout, 'folders'):
                 folders_to_push = layout.folders()
             else:
                 # Fallback: scan all messages to find folders
                 folders_to_push = sorted(set(m.folder for m in layout.iter_messages()))
+
+            if local is not None:
+                unknown = {*filter(None, [source_folder]), *exclude_folders} - local.keys()
+                if unknown:
+                    err(f"No local folder {', '.join(sorted(unknown))}. Folders: {', '.join(sorted(local))}")
+                    sys.exit(1)
+            folders_to_push = [f for f in folders_to_push if f not in exclude_folders]
 
             # Fast count of total messages
             with console.status("[bold blue]Counting messages...") as status:
@@ -644,9 +654,10 @@ def push(
                             if dst_folder not in created_folders:
                                 worker_client.create_folder(dst_folder)
                                 created_folders.add(dst_folder)
+                        flags = sorted(msg.flags | {"\\Seen"} if dst_folder in OWN_FOLDERS else msg.flags)
                         return worker_client.conn.append(
                             quote_folder(dst_folder),
-                            msg.flags,
+                            f"({' '.join(flags)})" if flags else None,
                             imaplib.Time2Internaldate(msg.date.timestamp()) if msg.date else None,
                             msg.raw,
                         )

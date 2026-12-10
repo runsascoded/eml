@@ -140,3 +140,23 @@ def test_stops_when_the_connection_stays_down(project: Project):
     with SyncsDB(project.root / ".eml") as db:
         runs = [(r.status, r.failed) for r in db.get_recent_sync_runs()]
     assert [result.exit_code, runs, project.pushed()] == [1, [("aborted", 2)], []]
+
+
+def test_own_sent_mail_and_drafts_are_pushed_as_read(project: Project):
+    for n, folder in enumerate(["Inbox", "Sent", "Draft"], 1):
+        project.add(folder, message(n), flags="")
+    project.index()
+    project.push()
+    assert {folder: msgs for folder, msgs in project.server.contents().items()} == {
+        "INBOX": [(message(1), [])],
+        "[Gmail]/Sent Mail": [(message(2), ["\\Seen"])],
+        "[Gmail]/Drafts": [(message(3), ["\\Seen"])],
+    }
+
+
+def test_exclude_folders(project: Project):
+    for n, folder in enumerate(["Inbox", "Bulk", "Notes"], 1):
+        project.add(folder, message(n))
+    project.index()
+    codes = [project.push("-x", "Bulk", "-x", "Notes").exit_code, project.push("-x", "Bluk").exit_code]
+    assert [codes, project.pushed()] == [[0, 1], [("INBOX", "<1@x.invalid>")]]
