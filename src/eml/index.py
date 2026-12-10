@@ -441,6 +441,15 @@ class FileIndex:
                 self.conn.execute(f"ALTER TABLE files ADD COLUMN {col} {typ}")
         self.conn.commit()
 
+    def _drop_fts(self) -> None:
+        """Drop the FTS table and the triggers that keep it in sync."""
+        self.conn.executescript("""
+            DROP TRIGGER IF EXISTS files_ai;
+            DROP TRIGGER IF EXISTS files_ad;
+            DROP TRIGGER IF EXISTS files_au;
+            DROP TABLE IF EXISTS files_fts;
+        """)
+
     def _create_fts(self) -> None:
         """Create FTS5 virtual table for full-text search."""
         # Check if FTS table exists and has correct schema
@@ -455,13 +464,7 @@ class FileIndex:
             sql = cur.fetchone()["sql"] or ""
             if "attachment_names" in sql and "attachment_text" in sql:
                 return  # Already has new columns
-            # Need to recreate - drop old FTS and triggers
-            self.conn.executescript("""
-                DROP TRIGGER IF EXISTS files_ai;
-                DROP TRIGGER IF EXISTS files_ad;
-                DROP TRIGGER IF EXISTS files_au;
-                DROP TABLE IF EXISTS files_fts;
-            """)
+            self._drop_fts()
 
         self.conn.executescript("""
             CREATE VIRTUAL TABLE files_fts USING fts5(
@@ -689,9 +692,15 @@ class FileIndex:
         return cur.rowcount > 0
 
     def clear(self) -> None:
-        """Clear the entire index."""
+        """Clear the entire index.
+
+        Recreates the FTS table rather than letting triggers empty it row by row: those deletes fail ("database disk image
+        is malformed") if it's out of step with `files`, which a rebuild should fix.
+        """
+        self._drop_fts()
         self.conn.execute("DELETE FROM files")
         self.conn.execute("DELETE FROM index_meta")
+        self._create_fts()
         self.conn.commit()
 
     def rebuild(

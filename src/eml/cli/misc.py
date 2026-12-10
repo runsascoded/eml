@@ -99,7 +99,7 @@ def init(use_global: bool, layout: str):
       monthly  $folder/$yyyy/$mm/${sha8}_${subj}.eml
       flat     $folder/${sha8}_${subj}.eml
       daily    $folder/$yyyy/$mm/$dd/${sha8}_${subj}.eml
-      compact  $folder/$yyyy$mm$dd_${sha8}.eml
+      compact  $folder/$yyyy$mm${dd}_${sha8}.eml
       hash2    $folder/${sha2}/${sha8}_${subj}.eml
       sqlite   Store messages in .eml/msgs.db
 
