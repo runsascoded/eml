@@ -15,7 +15,7 @@ PRESETS: dict[str, str] = {
     "flat": "$folder/${sha8}_${subj}.eml",
     "monthly": "$folder/$yyyy/$mm/${sha8}_${subj}.eml",
     "daily": "$folder/$yyyy/$mm/$dd/${sha8}_${subj}.eml",
-    "compact": "$folder/$yyyy$mm$dd_${sha8}.eml",
+    "compact": "$folder/$yyyy$mm${dd}_${sha8}.eml",
     "hash2": "$folder/${sha2}/${sha8}_${subj}.eml",
     # Verbose with sender
     "verbose": "$folder/$yyyy/$mm/$dd/${hhmm}_${from}_${subj}_${sha8}.eml",
