@@ -40,10 +40,11 @@ def header_addresses(value: str | None) -> list[dict]:
 
 def unique(files: list[IndexedFile]) -> list[IndexedFile]:
     """In send order, one per message: copies filed in several folders share a Message-ID (their bytes, and so content
-    hashes, can differ by a header or two) or, lacking one, a content hash."""
+    hashes, can differ by a header or two) or, lacking one, a content hash. The copy with the lowest hash stands for
+    them all, so a message's id doesn't depend on the order its copies were indexed in."""
     seen: set[str] = set()
     out = []
-    for f in sorted(files, key=lambda f: iso(f.date, f.mtime)):
+    for f in sorted(files, key=lambda f: (iso(f.date, f.mtime), f.content_hash)):
         keys = {message_key(f.content_hash)} | ({f.message_id.strip()} if f.message_id else set())
         if not keys & seen:
             out.append(f)

@@ -47,6 +47,7 @@ Friday works.
 On Tue, Dec 1, 2026, Sam Manager wrote:
 > A plumber can come Friday.
 """
+ARCHIVED_REPLY = b"Received: by archiver.invalid; Wed, 2 Dec 2026 01:00:00 +0000\n" + REPLY
 INVOICE = (Path(__file__).parent.parent / "fixtures" / "eml" / "attachments-inline-cid.eml").read_bytes()
 key = lambda raw: content_hash(raw)[:16]  # noqa: E731
 
@@ -58,7 +59,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         ("INBOX/orig.eml", ORIGINAL),
         ("INBOX/reply.eml", REPLY),
         ("Sent/reply.eml", REPLY),  # the same message, filed twice
-        ("Archive/reply.eml", b"Received: by archiver.invalid; Wed, 2 Dec 2026 01:00:00 +0000\n" + REPLY),  # a copy with other bytes
+        ("Archive/reply.eml", ARCHIVED_REPLY),  # a copy with other bytes
         ("INBOX/invoice.eml", INVOICE),
     ]:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -143,7 +144,7 @@ def test_thread_in_send_order_without_duplicates(client: TestClient):
                 "attachments": [],
             },
             {
-                "id": key(REPLY),
+                "id": min(key(REPLY), key(ARCHIVED_REPLY)),  # whatever order the copies were indexed in
                 "messageId": "<reply@x.invalid>",
                 "sentAt": "2026-12-02T00:39:00Z",
                 "from": {"name": "Pat Board", "addr": "pat@example.invalid"},
