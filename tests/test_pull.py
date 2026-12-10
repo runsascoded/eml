@@ -1,0 +1,66 @@
+"""`eml pull` against an in-memory server."""
+import re
+from importlib import import_module
+from pathlib import Path
+
+from click.testing import CliRunner
+from pytest import fixture, mark
+
+from eml.cli import main
+from eml.files import iter_eml_files
+from eml.syncs import SyncsDB
+
+from fake_imap import FakeMessage, FakeServer
+
+
+def message(n: int) -> FakeMessage:
+    return FakeMessage(f"Message-ID: <{n}@x.invalid>\nDate: Tue, 1 Dec 2026 10:0{n}:00 +0000\nFrom: pat@x.invalid\nSubject: Message {n}\n\nBody {n}\n".encode())
+
+
+@fixture
+def server(tmp_path: Path, monkeypatch) -> FakeServer:
+    server = FakeServer({"Inbox": [message(n) for n in range(1, 4)], "Sent": [message(4)]})
+    (tmp_path / ".eml").mkdir()
+    (tmp_path / ".eml" / "config.yaml").write_text("layout: flat\naccounts:\n  y: {type: imap, host: imap.invalid, user: u, password: p, mode: pull}\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EML_ROOT", str(tmp_path))
+    monkeypatch.setattr(import_module("eml.cli.pull"), "IMAPClient", server.client_class())
+    return server
+
+
+def pull(*args: str):
+    return CliRunner().invoke(main, ["pull", "y", *args])
+
+
+def local() -> list[str]:
+    root = Path.cwd()
+    return [re.sub(r"[0-9a-f]{8}_", "", str(p.relative_to(root))) for p in sorted(iter_eml_files(root), key=lambda p: (p.parent, p.name.split("_", 1)[1]))]
+
+
+ALL = ["Inbox/message_1.eml", "Inbox/message_2.eml", "Inbox/message_3.eml", "Sent/message_4.eml"]
+
+
+@mark.parametrize("jobs", ["1", "2"])
+def test_pull_all_folders_then_only_whats_new(server: FakeServer, jobs: str):
+    first = pull("-j", jobs)
+    server.folders["Sent"][2] = message(5)
+    second = pull("-j", jobs, "-T", "0")
+    assert [first.exit_code, second.exit_code, re.findall(r"Total fetched: (\d+)", first.output + second.output), local()] == [
+        0, 0, ["4", "1"], [*ALL, "Sent/message_5.eml"],
+    ]
+
+
+def test_gives_up_when_the_connection_stays_down(server: FakeServer):
+    server.fail_next(100)
+    result = pull("-f", "Inbox", "-e", "2", "-R", "0")
+    with SyncsDB(Path(".eml")) as db:
+        runs = [(r.status, r.error_message) for r in db.get_recent_sync_runs()]
+    assert [result.exit_code, runs, local()] == [1, [("aborted", "2 consecutive errors (connection stale)")], []]
+
+
+def test_retry_fetches_what_failed(server: FakeServer):
+    server.fail_next(1)
+    pull("-f", "Inbox")
+    before = local()
+    result = pull("-f", "Inbox", "--retry")
+    assert [before, result.exit_code, local()] == [ALL[1:3], 0, ALL[:3]]

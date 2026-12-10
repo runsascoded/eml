@@ -135,6 +135,8 @@ def pull_folder(
     if has_cfg:
         uids_db = get_uids_db(root)
         uids_db.connect()
+        syncs_db = get_syncs_db(root)
+        syncs_db.connect()
         # Check for UIDVALIDITY change
         stored_uidvalidity = uids_db.get_uidvalidity(account, src_folder)
         if stored_uidvalidity and stored_uidvalidity != uidvalidity:
@@ -167,6 +169,8 @@ def pull_folder(
             echo(style("No failures to retry", fg="yellow"))
             if uids_db:
                 uids_db.disconnect()
+            if syncs_db:
+                syncs_db.disconnect()
             return 0, 0, 0, False
         uids = [str(uid).encode() for uid, _ in pending]
         echo(f"Retrying {len(uids)} failed UIDs")
@@ -214,9 +218,7 @@ def pull_folder(
     total_for_loop = len(uids)
 
     # Start sync run record
-    if has_cfg and not dry_run:
-        syncs_db = get_syncs_db(root)
-        syncs_db.connect()
+    if syncs_db and not dry_run:
         sync_run_id = syncs_db.start_sync_run(
             operation="pull",
             account=account,
@@ -515,7 +517,7 @@ def pull_folder(
         if aborted:
             run_status = "aborted"
             reconn_note = f", {reconnect_count} reconnects" if reconnect_count > 0 else ""
-            error_msg = f"{consecutive_errors} consecutive errors (connection stale{reconn_note})"
+            error_msg = f"{counters['consecutive_errors']} consecutive errors (connection stale{reconn_note})"
         else:
             run_status = "completed"
             error_msg = None
@@ -740,6 +742,7 @@ def pull(
                 totals["failed"] += failed
                 if aborted:
                     totals["aborted"] = True
+                    break
 
         else:
             # Parallel processing with work-stealing queue (ScanTask/FetchTask)
@@ -1214,6 +1217,9 @@ def pull(
                 layout.disconnect()
             elif not has_cfg and storage:
                 storage.disconnect()
+
+        if any_aborted:
+            sys.exit(1)
 
     except ConnectionRefusedError as e:
         err(f"Connection refused: {e}")
