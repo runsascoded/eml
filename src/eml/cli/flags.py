@@ -19,40 +19,44 @@ from .utils import err, get_account_any, get_imap_client, get_storage_layout, ha
 GMAIL_FLAGS = {"\\Seen", "\\Flagged"}  # Gmail doesn't keep `\Answered`, and `\Draft` is its Drafts label
 
 
-def source_flags(root: Path, account: str, dst_type: str) -> dict[str | tuple[int, str | None], set[str]]:
-    """The flags each local message should have on `account`, by Message-ID or, lacking one, by (size, date).
+Key = str | tuple[str | None, int]  # a Message-ID, or (Message-ID or date, size)
 
-    A message in several folders counts as read if it's read in any. Where messages with no Message-ID can't be told apart,
-    only the flags they share.
+
+def source_flags(root: Path, account: str, dst_type: str) -> dict[Key, set[str]]:
+    """The flags each local message should have on `account`, by Message-ID (or date, lacking one) and size, and by Message-ID.
+
+    Versions of a message can share a Message-ID: mail sent to a list comes back with more headers, and its own read state.
+    Where a key covers several, it has only the flags they share. A message in several folders is read if it's read in any.
     """
     layout = get_storage_layout(root)
     with get_uids_db(root) as uids_db:
         state = uids_db.get_source_state(exclude_account=account)
-    flags: dict[str | tuple[int, str | None], set[str]] = {}
+    contents: dict[str, set[str]] = {}  # flags by content hash
+    keys: dict[Key, set[str]] = {}  # content hashes by key
     with closing(sqlite3.connect(root / ".eml" / "index.db")) as conn:
         for path, message_id, content_hash, size, date in conn.execute("SELECT path, message_id, content_hash, size, date FROM files"):
             folders = {layout._extract_folder(Path(path)), *state.get(content_hash, {})}
-            mine = {PORTABLE_FLAGS[f.lower()] for fs, _ in state.get(content_hash, {}).values() for f in fs if f.lower() in PORTABLE_FLAGS}
+            mine = contents.setdefault(content_hash, set())
+            mine |= {PORTABLE_FLAGS[f.lower()] for fs, _ in state.get(content_hash, {}).values() for f in fs if f.lower() in PORTABLE_FLAGS}
             if {map_folder(f, dst_type) for f in folders} & OWN_FOLDERS:
                 mine.add("\\Seen")
+            keys.setdefault((message_id or date, size), set()).add(content_hash)
             if message_id:
-                flags[message_id] = flags.get(message_id, set()) | mine
-            else:
-                key = (size, date)
-                flags[key] = flags[key] & mine if key in flags else mine
-    return flags
+                keys.setdefault(message_id, set()).add(content_hash)
+    return {key: set.intersection(*(contents[h] for h in hashes)) for key, hashes in keys.items()}
 
 
 def missing_flags(
     server: list[ServerMessage],
-    wanted: dict[str | tuple[int, str | None], set[str]],
+    wanted: dict[Key, set[str]],
     allowed: set[str],
 ) -> dict[str, list[int]]:
     """UIDs on the server that lack each flag they should have."""
     missing: dict[str, list[int]] = {}
     for m in server:
-        date = m.date.isoformat() if m.date else None
-        for flag in sorted((wanted.get(m.message_id or (m.size, date), set()) & allowed) - set(m.flags)):
+        exact = (m.message_id or (m.date.isoformat() if m.date else None), m.size)
+        flags = wanted[exact] if exact in wanted else wanted.get(m.message_id, set())
+        for flag in sorted((flags & allowed) - set(m.flags)):
             missing.setdefault(flag, []).append(m.uid)
     return missing
 

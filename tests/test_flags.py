@@ -33,3 +33,18 @@ def test_indistinguishable_messages_get_only_the_flags_they_share(project: Proje
     project.index()
     project.server.folders[ALL_MAIL] = {n: FakeMessage(raw) for n, raw in enumerate(twins, 1)}
     assert project.run("flags").output.split("\n") == [f"{ALL_MAIL}: 2 messages", "Nothing to change", ""]
+
+
+def test_versions_of_a_message_keep_their_own_flags(project: Project):
+    """Mail sent to a list comes back with the same Message-ID but more headers: read in Sent, unread in the inbox."""
+    sent, returned = message(1), b"List-Id: <list.x.invalid>\r\n" + message(1)
+    project.add("Sent", sent, flags="\\Seen")
+    project.add("Inbox", returned, flags="")
+    project.index()
+    altered = b"X-Added: by the server\r\n" + message(1)  # neither version's size: only the flags they share
+    project.server.folders[ALL_MAIL] = {n: FakeMessage(raw) for n, raw in enumerate([sent, returned, altered], 1)}
+    result = project.run("flags")
+    assert [result.output.split("\n"), [f for _, f in project.server.contents()[ALL_MAIL]]] == [
+        [f"{ALL_MAIL}: 3 messages", "Set \\Seen on 1", ""],
+        [["\\Seen"], [], []],
+    ]
