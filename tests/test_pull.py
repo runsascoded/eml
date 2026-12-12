@@ -50,6 +50,14 @@ def test_pull_all_folders_then_only_whats_new(server: FakeServer, jobs: str):
     ]
 
 
+@mark.parametrize("jobs", ["1", "2"])
+def test_search_pulls_only_matches_and_a_later_pull_gets_the_rest(server: FakeServer, jobs: str):
+    first = pull("-j", jobs, "-f", "Inbox", "-s", 'SUBJECT "message 2"')
+    after_search = local()
+    second = pull("-j", jobs, "-f", "Inbox")
+    assert [first.exit_code, after_search, second.exit_code, local()] == [0, ["Inbox/message_2.eml"], 0, ALL[:3]]
+
+
 def test_gives_up_when_the_connection_stays_down(server: FakeServer):
     server.fail_next(100)
     result = pull("-f", "Inbox", "-e", "2", "-R", "0")

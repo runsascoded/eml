@@ -87,6 +87,26 @@ class FolderResult:
     total_candidates: int = 0
 
 
+def search_server_uids(
+    client: IMAPClient,
+    uids_db: UidsDB | None,
+    account: str,
+    folder: str,
+    uidvalidity: int | None,
+    search: str,
+) -> list[bytes]:
+    """UIDs matching an IMAP SEARCH in the selected folder.
+
+    Their read state is recorded, as for any pulled message, but the folder's cache isn't refreshed
+    (no `record_server_folder`), so a later pull without `--search` doesn't take the matches for the whole folder.
+    """
+    matches = client.search(search)
+    if uids_db and uidvalidity:
+        uids_db.record_server_uids(account, folder, uidvalidity, [(int(u), None) for u in matches])
+        uids_db.record_server_state(account, folder, uidvalidity, client.fetch_state(matches))
+    return matches
+
+
 def pull_folder(
     client: IMAPClient,
     src_folder: str,
@@ -110,8 +130,9 @@ def pull_folder(
     console: Console,
     jobs: int = 1,
     acct = None,
+    search: str | None = None,
 ) -> tuple[int, int, int, bool]:
-    """Pull messages from a single folder.
+    """Pull messages from a single folder (only those matching the IMAP SEARCH `search`, if given).
 
     Returns (fetched, skipped, failed, aborted).
     """
@@ -174,6 +195,11 @@ def pull_folder(
             return 0, 0, 0, False
         uids = [str(uid).encode() for uid, _ in pending]
         echo(f"Retrying {len(uids)} failed UIDs")
+    elif search:
+        echo(f"Searching server: {search}")
+        matches = search_server_uids(client, uids_db, account, src_folder, uidvalidity, search)
+        echo(f"Server has {len(matches):,} matching messages")
+        uids = matches if full else [u for u in matches if int(u) not in pulled_uids]
     elif cached_server_uids and cache_is_fresh and not full:
         echo(f"Using cached server UIDs: {len(cached_server_uids):,}")
         unpulled = cached_server_uids - pulled_uids
@@ -566,6 +592,7 @@ def pull_folder(
 @option('-p', '--password', help="IMAP password (overrides account)")
 @option('-R', '--reconnect-min', default=100, help="Min msgs after reconnect before allowing another (0=disable)")
 @option('-r', '--retry', is_flag=True, help="Retry previously failed UIDs only")
+@option('-s', '--search', help='Only pull messages matching this IMAP SEARCH (e.g. \'FROM "x@example.org"\'; Gmail: \'X-GM-RAW "<Gmail search>"\')')
 @tag_option
 @option('-T', '--cache-ttl', type=int, default=60, help="UID cache TTL in minutes (default 60, 0 = always refresh)")
 @option('-u', '--user', help="IMAP username (overrides account)")
@@ -583,6 +610,7 @@ def pull(
     password: str | None,
     reconnect_min: int,
     retry: bool,
+    search: str | None,
     tag: str | None,
     user: str | None,
     verbose: bool,
@@ -601,6 +629,7 @@ def pull(
       eml pull gmail -f INBOX -f Sent     # Pull INBOX and Sent
       eml pull y/user -f INBOX -l 100     # Pull first 100 from INBOX
       eml pull gmail -n                   # Dry run
+      eml pull gmail -f "[Gmail]/All Mail" -s 'X-GM-RAW "to:me@example.org"'   # Only what Gmail's search finds
     """
     # Auto-select account if not provided
     if not account:
@@ -737,6 +766,7 @@ def pull(
                     console=console,
                     jobs=1,
                     acct=acct,
+                    search=search,
                 )
                 totals["fetched"] += fetched
                 totals["skipped"] += skipped
@@ -870,6 +900,9 @@ def pull(
                 if retry:
                     pending = worker_syncs_db.get_pending_retries(account, folder_name) if worker_syncs_db else []
                     uids = [str(uid).encode() for uid, _ in pending]
+                elif search:
+                    matches = search_server_uids(worker_client, worker_uids_db, account, folder_name, uidvalidity, search)
+                    uids = matches if full else [u for u in matches if int(u) not in pulled_uids]
                 elif cached_server_uids and cache_is_fresh and not full:
                     unpulled = cached_server_uids - pulled_uids
                     uids = [str(uid).encode() for uid in sorted(unpulled)]

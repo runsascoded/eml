@@ -1,5 +1,6 @@
 """An in-memory IMAP account that stands in for `IMAPClient` in tests: `FakeServer` holds the folders, `client_class()` the connections."""
 import email
+import re
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 
@@ -71,7 +72,11 @@ class FakeServer:
                 return len(self.selected), 1
 
             def search(self, criteria: str) -> list[bytes]:
-                return [str(uid).encode() for uid in self.selected]
+                """`ALL`, or `SUBJECT "<text>"` (case-insensitive substring)."""
+                if criteria == "ALL":
+                    return [str(uid).encode() for uid in self.selected]
+                text = re.fullmatch(r'SUBJECT "([^"]*)"', criteria)[1].lower()
+                return [str(uid).encode() for uid, m in self.selected.items() if text in (email.message_from_bytes(m.raw)["Subject"] or "").lower()]
 
             def fetch_state(self, uids) -> dict[int, tuple[list[str], str | None]]:
                 return {int(uid): (sorted(self.selected[int(uid)].flags), self.selected[int(uid)].internal_date) for uid in uids}
