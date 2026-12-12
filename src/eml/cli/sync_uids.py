@@ -41,9 +41,9 @@ def sync_uids(
 
     \b
     Examples:
-      eml sync-uids mcrowley              # Sync all folders
-      eml sync-uids mcrowley -f Sent      # Sync just Sent folder
-      eml sync-uids mcrowley -n           # Dry run
+      eml sync-uids y              # Sync all folders
+      eml sync-uids y -f Sent      # Sync just Sent folder
+      eml sync-uids y -n           # Dry run
     """
     acct = get_account_any(account)
     if not acct:

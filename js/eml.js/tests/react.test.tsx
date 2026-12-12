@@ -41,7 +41,7 @@ function loader(bodies: Record<string, Body>) {
 test('the latest message opens by default, and its omitted body loads once', async () => {
   const { calls, loadBody } = loader({ m2: { html: null, text: REPLY } })
   render(<Thread thread={THREAD} loadBody={loadBody} dateOptions={dateOptions} />)
-  expect(screen.getByRole('heading').textContent).toBe('Fwd: Leak into #608')
+  expect(screen.getByRole('heading').textContent).toBe('Fwd: Leak into #4B')
   expect(summary()).toEqual([['Pat Board', false, 'FYI, see below'], ['Sam Manager', true, null]])
   await waitFor(() => expect(bodyText(articles()[1])).toBe(REPLY))
   expect(calls).toEqual(['m2'])
@@ -54,7 +54,7 @@ test('inline bodies render without loading; a forward stays open; reopening reus
   fireEvent.click(header(articles()[0]))
   const m1 = articles()[0]
   expect([bodyText(m1), m1.querySelector('.eml-body-content')!.shadowRoot!.querySelectorAll('details.fold').length]).toEqual([
-    'FYI, see below---------- Forwarded message ---------From: Pat Board <pat@example.invalid>Subject: Leak into #608I found water damage in my ceiling today.',
+    'FYI, see below---------- Forwarded message ---------From: Pat Board <pat@example.invalid>Subject: Leak into #4BI found water damage in my ceiling today.',
     0,
   ])
   fireEvent.click(header(articles()[1]))
@@ -200,7 +200,7 @@ test('ThreadList: who, subject, preview, date; plain clicks select, modified cli
     r.querySelector('.eml-row-date')!.textContent,
     r.hasAttribute('data-selected'),
   ])).toEqual([
-    ['/t/t1', 'Pat, Sam2', 'Fwd: Leak into #608', REPLY, true, 'Sep 11, 2025', false],
+    ['/t/t1', 'Pat, Sam2', 'Fwd: Leak into #4B', REPLY, true, 'Sep 11, 2025', false],
     ['/t/t2', 'noreply@example.invalid', '(no subject)', null, false, 'Jul 4, 2019', true],
   ])
   const link = rows[0].querySelector('a')!

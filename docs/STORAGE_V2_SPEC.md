@@ -27,7 +27,7 @@ my-email-archive/
 Each branch models a migration from one IMAP account to another:
 
 ```
-branch: cdonnelly     y/cdonnelly (Yahoo) → g/cdonnelly (Gmail)
+branch: alice     y/alice (Yahoo) → g/alice (Gmail)
 branch: asmith        y/asmith (Yahoo) → g/asmith (Gmail)
 branch: bjones        y/bjones (Yahoo) → g/bjones (Gmail)
 ```
@@ -88,20 +88,20 @@ Since these files are tracked, they're automatically branch-aware.
 layout: tree:month    # or: tree:flat, tree:year, sqlite, etc.
 
 accounts:
-  y/cdonnelly:
+  y/alice:
     type: imap
-    host: imap.turbify.com
+    host: imap.example.com
     port: 993
-    user: cdonnelly@embankment.org
+    user: alice@example.org
     password: yahoo-app-password
 
-  g/cdonnelly:
+  g/alice:
     type: gmail
-    user: cdonnelly@embankment.org
+    user: alice@example.org
     password: gmail-app-password
 ```
 
-Account names can contain slashes for namespacing (e.g., `y/cdonnelly`, `g/cdonnelly`).
+Account names can contain slashes for namespacing (e.g., `y/alice`, `g/alice`).
 
 Passwords can also come from environment variables: `EML_<ACCOUNT>_PASSWORD` (with `/` replaced by `_`, uppercased).
 
@@ -178,8 +178,8 @@ Creates:
 Manage IMAP accounts:
 
 ```bash
-eml account add y/cdonnelly imap cdonnelly@embankment.org --host imap.turbify.com
-eml account add g/cdonnelly gmail cdonnelly@embankment.org
+eml account add y/alice imap alice@example.org --host imap.example.com
+eml account add g/alice gmail alice@example.org
 
 eml account ls                  # list configured accounts
 eml account rm <name>           # remove account
@@ -191,9 +191,9 @@ Fetch from IMAP to local storage:
 
 ```bash
 eml pull <account>
-eml pull y/cdonnelly
-eml pull y/cdonnelly --folder INBOX     # specific folder only
-eml pull y/cdonnelly --commit           # auto-commit after pull
+eml pull y/alice
+eml pull y/alice --folder INBOX     # specific folder only
+eml pull y/alice --commit           # auto-commit after pull
 ```
 
 Behavior:
@@ -211,10 +211,10 @@ Upload from local storage to IMAP:
 
 ```bash
 eml push <account>
-eml push g/cdonnelly
-eml push g/cdonnelly --folder INBOX     # push to specific folder
-eml push g/cdonnelly --dry-run
-eml push g/cdonnelly --delay 2          # rate limiting
+eml push g/alice
+eml push g/alice --folder INBOX     # push to specific folder
+eml push g/alice --dry-run
+eml push g/alice --delay 2          # rate limiting
 ```
 
 Behavior:

@@ -19,7 +19,7 @@ test('splitQuoted: a wrapped Gmail attribution starts the history', () => {
 })
 
 test("splitQuoted: a forward's header isn't mistaken for an Outlook reply header", () => {
-  const text = 'FYI\n\n---------- Forwarded message ---------\nFrom: Kim <k@x.invalid>\nDate: Wed, Sep 17, 2025\nSubject: 608\nTo: Ryan\n\nPlease see the proposal.'
+  const text = 'FYI\n\n---------- Forwarded message ---------\nFrom: Kim <k@x.invalid>\nDate: Wed, Sep 17, 2025\nSubject: 4B\nTo: Alex\n\nPlease see the proposal.'
   expect(splitQuoted(text)).toEqual({ own: text, quoted: null })
 })
 

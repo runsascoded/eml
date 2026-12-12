@@ -295,8 +295,8 @@ class TestStatus:
         # Create some fake .eml files
         inbox = project / "INBOX"
         inbox.mkdir()
-        (inbox / "test1.eml").write_text("From: a@b.com\n\nBody")
-        (inbox / "test2.eml").write_text("From: c@d.com\n\nBody")
+        (inbox / "test1.eml").write_text("From: a@example.com\n\nBody")
+        (inbox / "test2.eml").write_text("From: c@example.com\n\nBody")
 
         result = runner.invoke(main, ["status"])
         assert result.exit_code == 0
@@ -346,10 +346,10 @@ class TestIndex:
         inbox = project / "INBOX"
         inbox.mkdir()
         (inbox / "test1.eml").write_bytes(
-            b"Message-ID: <test1@example.com>\r\nFrom: a@b.com\r\nSubject: Test 1\r\n\r\nBody"
+            b"Message-ID: <test1@example.com>\r\nFrom: a@example.com\r\nSubject: Test 1\r\n\r\nBody"
         )
         (inbox / "test2.eml").write_bytes(
-            b"Message-ID: <test2@example.com>\r\nFrom: c@d.com\r\nSubject: Test 2\r\n\r\nBody"
+            b"Message-ID: <test2@example.com>\r\nFrom: c@example.com\r\nSubject: Test 2\r\n\r\nBody"
         )
 
         result = runner.invoke(main, ["index"])
@@ -368,7 +368,7 @@ class TestIndex:
         inbox = project / "INBOX"
         inbox.mkdir()
         (inbox / "test.eml").write_bytes(
-            b"Message-ID: <test@example.com>\r\nFrom: a@b.com\r\nSubject: Test\r\n\r\nBody"
+            b"Message-ID: <test@example.com>\r\nFrom: a@example.com\r\nSubject: Test\r\n\r\nBody"
         )
 
         # Build and check stats in one command flow (within same process)
@@ -652,7 +652,7 @@ class TestIngest:
         """Ingest should fail without .eml/ directory."""
         monkeypatch.chdir(tmp_path)
         eml = tmp_path / "test.eml"
-        eml.write_text("From: a@b.com\n\nBody")
+        eml.write_text("From: a@example.com\n\nBody")
 
         result = runner.invoke(main, ["ingest", str(eml)])
         assert result.exit_code == 1

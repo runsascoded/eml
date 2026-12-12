@@ -30,7 +30,7 @@ ORIGINAL = b"""Message-ID: <orig@x.invalid>
 Date: Tue, 1 Dec 2026 23:55:00 +0000
 From: Sam Manager <sam@mgmt.invalid>
 To: Pat Board <pat@example.invalid>
-Subject: Leak into #608
+Subject: Leak into #4B
 
 A plumber can come Friday.
 """
@@ -38,7 +38,7 @@ REPLY = b"""Message-ID: <reply@x.invalid>
 Date: Tue, 1 Dec 2026 19:39:00 -0500
 From: Pat Board <pat@example.invalid>
 To: Sam Manager <sam@mgmt.invalid>
-Subject: Re: Leak into #608
+Subject: Re: Leak into #4B
 In-Reply-To: <orig@x.invalid>
 References: <orig@x.invalid>
 
@@ -93,7 +93,7 @@ def test_thread_page_latest_first(client: TestClient):
             },
             {
                 "id": leak,
-                "subject": "Leak into #608",
+                "subject": "Leak into #4B",
                 "firstAt": "2026-12-01T23:55:00Z",
                 "lastAt": "2026-12-02T00:39:00Z",
                 "count": 2,
@@ -119,7 +119,7 @@ def test_thread_page_cursor_and_search(client: TestClient):
         (len(second["threads"]), second["next"]),
         [t["subject"] for t in found["threads"]],
         odd,
-    ] == [(1, "1"), (1, None), ["Leak into #608"], {"threads": [], "next": None}]
+    ] == [(1, "1"), (1, None), ["Leak into #4B"], {"threads": [], "next": None}]
 
 
 def test_thread_in_send_order_without_duplicates(client: TestClient):
@@ -128,7 +128,7 @@ def test_thread_in_send_order_without_duplicates(client: TestClient):
     assert errors("Thread", thread) == []
     assert thread == {
         "id": leak,
-        "subject": "Leak into #608",
+        "subject": "Leak into #4B",
         "firstAt": "2026-12-01T23:55:00Z",
         "lastAt": "2026-12-02T00:39:00Z",
         "messages": [
@@ -139,7 +139,7 @@ def test_thread_in_send_order_without_duplicates(client: TestClient):
                 "from": {"name": "Sam Manager", "addr": "sam@mgmt.invalid"},
                 "to": [{"name": "Pat Board", "addr": "pat@example.invalid"}],
                 "cc": [],
-                "subject": "Leak into #608",
+                "subject": "Leak into #4B",
                 "snippet": "A plumber can come Friday.",
                 "attachments": [],
             },
@@ -150,7 +150,7 @@ def test_thread_in_send_order_without_duplicates(client: TestClient):
                 "from": {"name": "Pat Board", "addr": "pat@example.invalid"},
                 "to": [{"name": "Sam Manager", "addr": "sam@mgmt.invalid"}],
                 "cc": [],
-                "subject": "Re: Leak into #608",
+                "subject": "Re: Leak into #4B",
                 "snippet": "Friday works.",
                 "attachments": [],
                 "inReplyTo": "<orig@x.invalid>",

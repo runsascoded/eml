@@ -6,7 +6,7 @@
   },
   {
     "name": "Gmail bare forward: the forwarded text, without its header",
-    "html": "<div class=\"gmail_quote\"><div class=\"gmail_attr\">---------- Forwarded message ---------<br>From: Kim &lt;k@x.invalid&gt;<br>Date: Wed, Sep 17, 2025<br>Subject: 608<br>To: Ryan<br></div><br><br><div>Please see the attached proposal.</div></div>",
+    "html": "<div class=\"gmail_quote\"><div class=\"gmail_attr\">---------- Forwarded message ---------<br>From: Kim &lt;k@x.invalid&gt;<br>Date: Wed, Sep 17, 2025<br>Subject: 4B<br>To: Alex<br></div><br><br><div>Please see the attached proposal.</div></div>",
     "preview": "Please see the attached proposal."
   },
   {
