@@ -2,6 +2,7 @@
 from eml.layouts.path_template import content_hash
 from eml.syncs import SyncsDB
 
+from fake_imap import FakeMessage
 from project import Project, message, project  # noqa: F401
 
 
@@ -103,3 +104,21 @@ def test_exclude_folders(project: Project):
     project.index()
     codes = [project.push("-x", "Bulk", "-x", "Notes").exit_code, project.push("-x", "Bluk").exit_code]
     assert [codes, project.pushed()] == [[0, 1], [("INBOX", "<1@x.invalid>")]]
+
+
+def test_skip_existing_skips_what_the_server_already_has(project: Project):
+    """Message 1 reached the server another way (same Message-ID, other bytes); message 2 is in two local folders."""
+    elsewhere = message(1).replace(b"Body 1", b"Body 1, delivered another way")
+    project.server.folders["[Gmail]/All Mail"] = {1: FakeMessage(elsewhere)}
+    project.add("Inbox", message(1))
+    project.add("Inbox", message(2))
+    project.add("Sent", message(2))
+    project.add("Inbox", message(3))
+    project.index()
+    result = project.push("-s")
+    contents = {folder: sorted(msgs) for folder, msgs in project.server.contents().items()}
+    assert [result.exit_code, contents, project.pushed()] == [
+        0,
+        {"INBOX": [(message(2), []), (message(3), [])], "[Gmail]/All Mail": [(elsewhere, [])]},
+        [("INBOX", "<2@x.invalid>"), ("INBOX", "<3@x.invalid>")],
+    ]

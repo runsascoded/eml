@@ -164,6 +164,16 @@ def indexed_candidates(root: Path, layout, account: str) -> dict[str, list[Candi
     return by_folder
 
 
+def server_message_ids(client: IMAPClient, dst_type: str) -> set[str]:
+    """Message-IDs already on the server: Gmail's All Mail holds every label's; elsewhere, read every folder."""
+    folders = ["[Gmail]/All Mail"] if dst_type == "gmail" else [name for flags, _, name, _ in client.list_folders() if "\\Noselect" not in flags]
+    ids = set()
+    for folder in folders:
+        client.select_folder(folder, readonly=True)
+        ids |= {m.message_id.strip() for m in client.fetch_overview(client.search("ALL")) if m.message_id}
+    return ids
+
+
 def map_folder(src_folder: str, dst_type: str) -> str:
     """Map source folder name to destination folder name based on provider."""
     if dst_type == "gmail":
@@ -187,6 +197,7 @@ def map_folder(src_folder: str, dst_type: str) -> str:
 @option('-n', '--dry-run', is_flag=True, help="Show what would be pushed")
 @option('-p', '--password', help="IMAP password (overrides account)")
 @option('-S', '--max-size', type=int, default=None, help="Skip messages larger than N MB (default: 35 for Gmail, 25 for others)")
+@option('-s', '--skip-existing', is_flag=True, help="Skip messages whose Message-ID the server already has, in any folder (e.g. delivered there another way); a message in several local folders goes up once, from the first pushed")
 @tag_option
 @option('-u', '--user', help="IMAP username (overrides account)")
 @option('-v', '--verbose', is_flag=True, help="Show each message")
@@ -204,6 +215,7 @@ def push(
     dry_run: bool,
     password: str | None,
     max_size: int | None,
+    skip_existing: bool,
     tag: str | None,
     user: str | None,
     verbose: bool,
@@ -224,6 +236,7 @@ def push(
       eml push g -f INBOX                 # Push all to single folder
       eml push g -F Sent                  # Push only Sent folder (→ [Gmail]/Sent Mail)
       eml push g -x Bulk                  # Push every folder but Bulk
+      eml push g -s                       # Skip what the server already has
       eml ps zoho -n                      # Dry run
       eml push zoho -l 10 -v              # Push 10, verbose
     """
@@ -365,6 +378,14 @@ def push(
             echo("Connecting to IMAP server...", nl=False)
             client.connect(dst_user, dst_password)
             echo(" done")
+
+        existing_ids: set[str] = set()
+        if skip_existing:
+            if dry_run:
+                client.connect(dst_user, dst_password)
+            echo("Reading Message-IDs already on the server...", nl=False)
+            existing_ids = server_message_ids(client, dst_type)
+            echo(f" {len(existing_ids):,}")
 
         # Write push status file
         if has_cfg and not dry_run:
@@ -607,7 +628,7 @@ def push(
                     candidates = local[src_folder]
                 else:  # no index: parse all files (slow)
                     candidates = [Candidate(m.message_id, m.path) for m in layout.iter_messages(folder=src_folder)]
-                return [c for c in candidates if c.message_id not in pushed_set][:limit]
+                return [c for c in candidates if c.message_id not in pushed_set and c.message_id not in existing_ids][:limit]
 
             def push_single_message(msg, worker_client: IMAPClient, dst_folder: str, msg_idx: int, worker_syncs_db: SyncsDB | None):
                 """Push a single message. Returns (result_type, error_msg).
@@ -630,6 +651,11 @@ def push(
                     msg.date = parsed.date if msg.has_date else msg.source_date or parsed.date
                     msg.subject = parsed.subject
                     msg.message_id = parsed.message_id
+
+                if msg.message_id in existing_ids:  # `--skip-existing`: pushed from another folder earlier in this run
+                    if worker_syncs_db and run_id:
+                        worker_syncs_db.record_message(run_id, msg_idx, "skipped", error="Already on the server", message_id=msg.message_id)
+                    return "skipped", "Already on the server"
 
                 msg_size = len(msg.raw)
 
@@ -670,6 +696,8 @@ def push(
                         success = append()
 
                     if success[0] == "OK":
+                        if skip_existing:
+                            existing_ids.add(msg.message_id)
                         if worker_syncs_db:
                             worker_syncs_db.mark_pushed(msg.message_id, account, dst_folder)
                             log_pushed_message(account, msg.message_id, str(msg.path) if hasattr(msg, 'path') else None, msg.subject, root)
