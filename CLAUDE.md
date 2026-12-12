@@ -31,7 +31,7 @@ Project structure:
 - `ui/` - React frontend (Vite, TypeScript); consumes `eml.js` via `workspace:*`. Routes: `/thread/<slug>` (`<Thread>`), `/threads?q=` (`<ThreadList>`), `/m/<id>` permalinks. `EML_API=http://127.0.0.1:<port>` points its `/api` proxy elsewhere (8765 may be taken)
 - `js/eml.js/` - npm `eml.js`: core (`.`/`./core`), `./react`, `./react/styles.css`, `./parse`. Built to the `dist/eml.js` branch by npm-dist (`.github/workflows/build-dist.yml`)
 - `schema/thread.schema.json` - the thread wire format (JSON Schema); `fixtures/` - cases both test suites run
-- `specs/toolkit.md` - the plan for the toolkit (Python + `eml.js`), serving 380NWK and EPC
+- `specs/toolkit.md` - the plan for the toolkit (Python + `eml.js`): a board mail archive (380NWK) and provider-to-provider migrations
 
 ## Workspace
 

@@ -1,27 +1,27 @@
 # eml as a toolkit: Python tools + an embeddable TS/React thread viewer
 
-From the 380nwk-budget session (`~/c/380nwk/budget`), 2026-12-01, after the user's direction: eml becomes a monorepo of tools and UI / headless components for EML archives, in Python and TS, published to PyPI and npm, and made right for two orgs' real use cases: 380NWK (condo board) and EPC (Embankment Preservation Coalition). This session (eml) does the implementing and refactoring here; the 380nwk-budget session adopts the result on the 380NWK side. The full discussion is in that session's transcript (`/read 380nwk/budget`).
+From the 380nwk-budget session (`~/c/380nwk/budget`), 2026-12-01, after the user's direction: eml becomes a monorepo of tools and UI / headless components for EML archives, in Python and TS, published to PyPI and npm, and made right for real use cases: a condo board's mail archive (380NWK), and moving an organization's mailboxes from one provider to another. This session (eml) does the implementing and refactoring here; the 380nwk-budget session adopts the result on the 380NWK side. The full discussion is in that session's transcript (`/read 380nwk/budget`).
 
 ## Use cases
 
 ### 380NWK: a board mail archive inside the building site
 
-- Source: the board mailbox ryan@380nwk.org (Zoho). It receives the board and management Google Groups, and holds the 2019–2025 Gmail history that `eml` pushed in Dec 2025. ~7.4k messages archived (2026-12-01), 1.6k threads.
+- Source: the board's mailbox (Zoho). It receives the board and management Google Groups, and holds the 2019–2025 Gmail history that `eml` pushed in Dec 2025. ~7.4k messages archived (2026-12-01), 1.6k threads.
 - Pipeline today (380nwk repo):
   - `hoa mail pull` (Zoho IMAP → `drive/Mail/zoho/<folder>/<uidvalidity>/<uid>.eml`).
   - `hoa mail ingest` (parse, drop duplicates and automated mail, thread, upsert into a Cloudflare D1).
 - Serving: a Worker serves `/api/mail/t/<thread>` and `/mail/m/<message>` to signed-in readers, and the page renders them at `380nwk.org/mail/t/<thread>`. Who sees what is decided by which messages the Worker serves:
   - the board sees everything;
-  - T&C (the management company) sees only messages a `tc-mgt.com` address sent or received;
+  - the management company sees only messages an address at its domain sent or received;
   - owners see none.
 - Handbook pages link each claim to a single message (`/mail/m/<id>`), so permalinks per message and per thread are load-bearing.
 - Readers are mostly people who were on the thread. Granting access is no different from forwarding it. The point is that everyone can see the same thread, threaded, and that other pages can link to it.
 
-### EPC: a large multi-account archive
+### Migrations: an organization's mailboxes, between providers
 
-- ~386k `.eml` (66 GB) in 5 accounts (`gw`, `gw-mcrowley`, `gw-jon`, `gw-cdonnelly`, `gw-ryan`) on the crucial-x6 volume (`/Volumes/crucial-x6/epc/`, symlinked from `~/c/epc/gw*`), pulled with `eml pull`, browsed with `eml serve`.
-- The org's site (embankment.org, `~/c/epc/www`) is also a Cloudflare Worker with D1.
-- The user is about to work on EPC mail again, both FE and BE. Take EPC's requirements from the user and from this session's own history. Scale (search, lazy loading, multi-account threads) matters more here than at 380NWK.
+- Dec 2026: 5 Yahoo mailboxes (~122k messages, the largest 87k) moved to Google Workspace, one repo per mailbox: pull, push, verify message by message, copy read/starred state (`eml flags`), switch MX, then a final catch-up pull and push.
+- Nothing is kept afterwards: the new provider holds the mail, and the local copies are deleted once the cutover settles (user, 2026-12-12).
+- Scale matters for `eml web`, which views these archives locally: search and lazy loading at 87k messages.
 
 The toolkit should serve both without either one's specifics leaking into it. That makes it an existence proof of a broadly useful toolkit.
 
@@ -195,7 +195,7 @@ Parity comes from shared fixtures, not from re-deriving logic by hand.
    - `preview.ts`: `bodyPreview(body)` (the HTML → text preview from `MailThread.tsx`), `messagePreview(message)` (server `snippet` first).
    - `address.ts`: `displayName`, `formatAddress`, `initials`, `parseAddressList` (quote- and angle-aware; the old regex read `", carl@z.org"` as name `car`, address `l@z.org`).
    - `date.ts`: `formatShortDate` (adds the year for other years' mail) and `formatFullDate`.
-   - eml's `ThreadViewer` already uses `sanitize` + `renderBody` (`adaptive` theme); the `allow-scripts allow-same-origin` iframe and its height polling are gone. Checked in Chrome on EPC `gw-mcrowley` threads: replies fold (Gmail, Apple Mail, Yahoo), originals don't, links get `target`/`rel`, a newsletter's 18 remote images stay blocked until "Load 18 remote images", and its 3 stylesheets apply.
+   - eml's `ThreadViewer` already uses `sanitize` + `renderBody` (`adaptive` theme); the `allow-scripts allow-same-origin` iframe and its height polling are gone. Checked in Chrome on an 87k-message mailbox's threads: replies fold (Gmail, Apple Mail, Yahoo), originals don't, links get `target`/`rel`, a newsletter's 18 remote images stay blocked until "Load 18 remote images", and its 3 stylesheets apply.
    - 380NWK can adopt the core now (`sanitize`, `renderBody`, `bodyPreview`) ahead of phase 3.
 3. **React.** ✅ Done. `<Thread>` and the rest, merging both viewers, plus `<ThreadList>` (browse and search results). eml's `ThreadViewer` becomes a thin host around it.
 
@@ -207,7 +207,7 @@ Parity comes from shared fixtures, not from re-deriving logic by hand.
    - Styles: plain CSS, `--eml-*` variables whose defaults have zero specificity (`:where`), so a host's own rule wins; `data-eml-dark` switches defaults. eml's `ui/` maps them onto its theme in `main.scss`.
    - `Attachment` gained `contentId` and `inline`; `sanitize({ cid })` resolves `cid:` images to the host's URLs (not counted as remote).
    - React, react-dom and `@floating-ui/react` are optional peers; `.`/`./core` and `./react` share one chunk (one module instance).
-4. **`eml serve`** ✅ Done. Emits the shared schema; bodies load lazily. Together with this: the Python MIME → `Message` function and `eml.js/parse`, with parity fixtures (phases 6 and 7's parsing parts, moved up for the EPC Worker).
+4. **`eml serve`** ✅ Done. Emits the shared schema; bodies load lazily. Together with this: the Python MIME → `Message` function and `eml.js/parse`, with parity fixtures (the parsing parts of phases 6 and 7, moved up).
 
    As built:
    - `eml.message.parse_message` (Python) and `eml.js/parse` `parseEml` (postal-mime) both match `fixtures/eml/*.eml` → `*.json` exactly (5 cases: a Gmail reply, a Google Groups "via" sender, inline `cid:` + attachment, no `Date` (→ `Received`) with `Bcc`, HTML-only base64 with a folded subject and group-syntax `To`).
@@ -218,14 +218,13 @@ Parity comes from shared fixtures, not from re-deriving logic by hand.
    - Thread order is by UTC. The index stores dates with their offsets, and the old endpoints order by that text (a `-05:00` reply could sort before its `+00:00` original); the new ones don't.
    - `ui/`: `ThreadViewer` is a host around `<Thread>` (`?m=` indices in the URL; `#m-<id>` opens and scrolls to a message; `/m/<id>` permalinks; older `/thread/<Message-ID>` links redirect). New `/threads?q=` page (`<ThreadList>`), which `EmailBrowser`'s search now targets (it went to `/thread/search`, which isn't a route). `EmailViewer` rendered raw sender HTML with `dangerouslySetInnerHTML` (event-handler attributes would run); it now uses `<MessageBody>`.
    - FTS fixes in `index.py`: `_create_fts` replaced an outdated FTS table (pre-attachment columns) with an *empty* one; it now repopulates. `rebuild_fts` used `DELETE FROM files_fts`, which on an external-content table corrupts a non-matching index ("database disk image is malformed"); it now uses FTS5's `rebuild`.
-   - Checked in Chrome on EPC `gw-mcrowley` (87k messages; threads, list, permalinks) and `gw/jon` (search).
+   - Checked in Chrome on an 87k-message mailbox (threads, list, permalinks) and a small one (search).
 
-   Follow-ups found on EPC data:
-   - `gw/.eml/index.db` predates the threading columns: its thread pages fail until `eml index` rebuilds it. `gw-cdonnelly`, `gw-jon`, `gw-ryan` have no index.
-   - `gw-mcrowley`'s FTS index is empty (already so in the 2026-11-25 snapshot), so its search finds nothing until `POST /api/fts/rebuild` (now safe) or `eml index`.
+   Follow-ups found on that mail:
+   - ✅ The 87k mailbox's FTS index was empty, so its search found nothing; `eml index` now rebuilds an inconsistent index.
    - Thread lists show the index's `From` (e.g. "'Pat' via Board"); only `Body` parsing un-wraps Google Groups senders. Index the original sender.
    - The first thread page is slow cold over USB (5–15 s; warm 0.1 s).
-   - Threading splits some replies from their originals (seen in `gw/jon`); add the threading fixture planned under "Python side".
+   - Threading splits some replies from their originals (seen in that mail); add the threading fixture planned under "Python side".
 5. **380NWK adopts** (the 380nwk-budget session does this side; message it as `380nwk-budget`): `pds gh eml.js`; the Worker emits the schema with lazy bodies; `MailThread.tsx` becomes a host.
 
    Status (2026-12-01, on 380NWK's dev site, uncommitted there until both packages have SHAs: npm `dist/eml.js`, and `eml-cli @ git+…@<sha>`):
@@ -234,26 +233,14 @@ Parity comes from shared fixtures, not from re-deriving logic by hand.
    - The Worker's thread JSON omits bodies (4.6 MB → 36 KB for the 60-message thread), and `/api/mail/m/<id>/body` serves them with the same audience scoping.
    - A message opens in about 110 ms.
 6. **Python.** Zoho robustness in `eml pull`, configurable automated-mail rules. Then 380NWK drops `hoa mail pull`.
-7. **EPC Worker**: the shared Worker host layer, auth, D1/R2 import tooling (staged off-laptop), search.
+7. **A shared Worker host layer**, once a second Worker host needs it (likely `js/eml-worker` or an `eml.js/worker` subpath): D1/R2 storage plus routes emitting the shared schema (`Thread`, `Body`, thread pages and search), with an `allow(scopes, message)` hook where each host applies its audience rules. 380NWK's Worker routes are the first instance to generalize from.
 
-EPC work slots in wherever the user directs: likely search and lazy loading at 386k messages, threads across accounts, and links others can open.
 
 ## Decisions (user, 2026-12-01, relayed by 380nwk-budget)
 
 1. **Root export = core.** `./core` is an alias of `.`: both map to the same built file (one module instance, no duplicated state or `instanceof` mismatches), as in `use-prms`. React at `./react`, the parser at `./parse`.
-2. **EPC is a live web app on Cloudflare Workers**, not only local `eml serve`. See "EPC on Cloudflare" below.
+2. **No hosted copy of migrated mailboxes.** Planned 2026-12-01 as a live archive on Cloudflare Workers (D1/R2 storage, sign-in, search); dropped 2026-12-12: after a migration the new provider holds the mail, and the local copies are deleted.
 3. **Large data stays off the laptop** (its disk is 97% full). Anything over ~100 MB (fixture corpora, indexes, R2 upload staging, big build outputs) goes on the Crucial X6 (`/Volumes/crucial-x6`, 3.6 TB free) or the NAS (`ssh nas`, `/mnt/user`, 27 TB free). Repo fixtures stay small.
-
-## EPC on Cloudflare
-
-- **Auth:** `@open-athena/auth` (`~/c/oa/auth`, consumed by dist SHA): Google/OIDC and emailed-code sign-in, sessions, share links, request-access, an access log. Who gets in, with which scopes, comes from allowlist rows, domain rules or Google group sync (`./google-directory`, `./groups`). It is "not an RBAC engine": which threads or messages a scope may see is the host's decision, made by which messages it serves (as 380NWK's Worker does for T&C).
-- **Storage** (386k messages, 66 GB):
-  - raw `.eml` in R2, keyed by content hash (dedups the same message across folders and accounts);
-  - metadata, threads and search in D1. D1 caps a database at 10 GB. Measured 2026-12-01 on the 121k messages with current indexes (`gw-mcrowley`, `gw/{jmeyer,jon,cdonnelly,ryan}`): headers ≈ 0.4 KB/message, extracted body text ≈ 3 KB/message. Scaled to all 386k: ≈ 0.2 GB of headers and ≈ 1.2 GB of body text, so ≈ 2–4 GB with an FTS index. One database fits, without sharding, unless attachment text is indexed too (none of these indexes extracted any; cap it if so). Deduplicating by Message-ID across accounts (board members cc each other) shrinks it further;
-  - bodies parsed on demand in the Worker with `eml.js/parse` (postal-mime). That moves phase 7 ahead of the server work: it is what a Worker serves `Body` with.
-- **A shared Worker-side host layer** (likely `js/eml-worker` or an `eml.js/worker` subpath, decided once the second consumer exists): D1/R2 storage plus routes emitting the shared schema (`Thread`, `Body`, thread pages and search), with an `allow(scopes, message)` hook where each host applies its audience rules. 380NWK's Worker routes are the first instance to generalize from.
-- **Browse and search:** a thread list and search over the whole archive. `<ThreadList>` in `eml.js/react` (plus a `ThreadSummary` / `ThreadPage` wire type) serves EPC, and gives 380NWK its missing browse page (today its 7.4k messages are reachable only by direct link).
-- **Upload** (66 GB to R2, a D1 import): staged from the X6 or the NAS, never the laptop disk; it costs money and is outward-facing, so it waits for the user's go.
 
 ## Notes
 
