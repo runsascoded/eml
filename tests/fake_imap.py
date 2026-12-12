@@ -14,6 +14,33 @@ class FakeMessage:
     internal_date: str | None = None
 
 
+def matches(criteria: str, msg: email.message.Message) -> bool:
+    """IMAP SEARCH, as far as tests use it: keys in sequence (AND), `( … )`, `OR a b`, `ALL`, and `TO`/`FROM`/`CC`/`SUBJECT "<text>"` (case-insensitive substring)."""
+    tokens = re.findall(r'\(|\)|"[^"]*"|[^\s()]+', criteria)
+
+    def key() -> bool:
+        tok = tokens.pop(0)
+        if tok == "(":
+            result = True
+            while tokens[0] != ")":
+                result = key() and result
+            tokens.pop(0)
+            return result
+        if tok == "OR":
+            a, b = key(), key()
+            return a or b
+        if tok == "ALL":
+            return True
+        if tok in ("TO", "FROM", "CC", "SUBJECT"):
+            return tokens.pop(0).strip('"').lower() in (msg[tok] or "").lower()
+        raise ValueError(f"unsupported search key {tok!r} in {criteria!r}")
+
+    result = True
+    while tokens:
+        result = key() and result
+    return result
+
+
 class FakeServer:
     """`folders[name][uid]` is a message. `fail_next(n)` makes the next `n` commands raise, as on a dropped connection."""
 
@@ -72,11 +99,7 @@ class FakeServer:
                 return len(self.selected), 1
 
             def search(self, criteria: str) -> list[bytes]:
-                """`ALL`, or `SUBJECT "<text>"` (case-insensitive substring)."""
-                if criteria == "ALL":
-                    return [str(uid).encode() for uid in self.selected]
-                text = re.fullmatch(r'SUBJECT "([^"]*)"', criteria)[1].lower()
-                return [str(uid).encode() for uid, m in self.selected.items() if text in (email.message_from_bytes(m.raw)["Subject"] or "").lower()]
+                return [str(uid).encode() for uid, m in self.selected.items() if matches(criteria, email.message_from_bytes(m.raw))]
 
             def fetch_state(self, uids) -> dict[int, tuple[list[str], str | None]]:
                 return {int(uid): (sorted(self.selected[int(uid)].flags), self.selected[int(uid)].internal_date) for uid in uids}

@@ -58,6 +58,28 @@ def test_search_pulls_only_matches_and_a_later_pull_gets_the_rest(server: FakeSe
     assert [first.exit_code, after_search, second.exit_code, local()] == [0, ["Inbox/message_2.eml"], 0, ALL[:3]]
 
 
+def addressed(n: int, headers: dict[str, str]) -> FakeMessage:
+    lines = "".join(f"{k}: {v}\n" for k, v in headers.items())
+    return FakeMessage(f"Message-ID: <{n}@x.invalid>\nDate: Tue, 1 Dec 2026 10:0{n}:00 +0000\n{lines}Subject: Message {n}\n\nBody {n}\n".encode())
+
+
+@mark.parametrize("args, expected", [
+    (["-a", "sam@x.invalid"], [1, 2, 4]),
+    (["-a", "sam@x.invalid", "-a", "kim@x.invalid"], [1, 2, 3, 4]),
+    (["-a", "sam@x.invalid", "-s", 'SUBJECT "message 4"'], [4]),
+])
+def test_address_pulls_mail_to_from_or_cc_it(server: FakeServer, args: list[str], expected: list[int]):
+    server.folders["Inbox"] = dict(enumerate([
+        addressed(1, {"From": "pat@x.invalid", "To": "sam@x.invalid"}),
+        addressed(2, {"From": "pat@x.invalid", "To": "kim@x.invalid", "Cc": "Sam <sam@x.invalid>"}),
+        addressed(3, {"From": "pat@x.invalid", "To": "kim@x.invalid"}),
+        addressed(4, {"From": "sam@x.invalid", "To": "pat@x.invalid"}),
+        addressed(5, {"From": "pat@x.invalid", "To": "lee@x.invalid"}),
+    ], 1))
+    result = pull("-f", "Inbox", *args)
+    assert [result.exit_code, local()] == [0, [f"Inbox/message_{n}.eml" for n in expected]]
+
+
 def test_gives_up_when_the_connection_stays_down(server: FakeServer):
     server.fail_next(100)
     result = pull("-f", "Inbox", "-e", "2", "-R", "0")

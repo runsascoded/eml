@@ -23,7 +23,7 @@ from rich.progress import (
 from rich.table import Table
 
 from ..config import AccountConfig, find_eml_root, load_config
-from ..imap import IMAPClient
+from ..imap import FilterConfig, IMAPClient
 from ..index import FileIndex
 from ..layouts.path_template import content_hash
 from ..storage import MessageStorage, get_msgs_db_path
@@ -582,6 +582,7 @@ def pull_folder(
 
 @click.command(no_args_is_help=True)
 @require_init
+@option('-a', '--address', multiple=True, help="Only pull messages to, from or cc'ing this address (repeatable; with -s, both must match)")
 @option('-b', '--batch', 'checkpoint_interval', default=100, help="Save progress every N messages")
 @option('-e', '--max-errors', default=5, help="Consecutive errors before reconnect/abort (default 5)")
 @option('-f', '--folder', type=str, multiple=True, help="Folder(s) to pull (default: all folders)")
@@ -599,6 +600,7 @@ def pull_folder(
 @option('-v', '--verbose', is_flag=True, help="Show each message")
 @argument('account', required=False)
 def pull(
+    address: tuple[str, ...],
     cache_ttl: int,
     checkpoint_interval: int,
     max_errors: int,
@@ -629,8 +631,13 @@ def pull(
       eml pull gmail -f INBOX -f Sent     # Pull INBOX and Sent
       eml pull y/user -f INBOX -l 100     # Pull first 100 from INBOX
       eml pull gmail -n                   # Dry run
-      eml pull gmail -f "[Gmail]/All Mail" -s 'X-GM-RAW "to:me@example.org"'   # Only what Gmail's search finds
+      eml pull gmail -f "[Gmail]/All Mail" -a me@example.org   # Only mail to, from or cc'ing me@example.org
+      eml pull gmail -f "[Gmail]/All Mail" -s 'X-GM-RAW "label:x OR to:me@example.org"'   # Gmail's own search
+      eml pull gmail -f my-label                             # A Gmail label is a folder
     """
+    # One IMAP SEARCH for both filters (criteria in sequence must all match)
+    search = " ".join([*([FilterConfig(addresses=list(address)).build_imap_query()] if address else []), *([search] if search else [])]) or None
+
     # Auto-select account if not provided
     if not account:
         eligible = get_eligible_accounts("pull")
