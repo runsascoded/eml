@@ -1,6 +1,6 @@
 {
   "name": "eml.js",
-  "version": "0.1.0-dist.e9b9fa2",
+  "version": "0.1.0-dist.600ba59",
   "description": "Render, browse and embed email threads: a framework-free core (wire types, sanitizing, quote folding, previews) plus React components.",
   "license": "MIT",
   "repository": {
