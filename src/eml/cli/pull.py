@@ -1,6 +1,7 @@
 """Pull command for fetching emails from IMAP."""
 
 import atexit
+import re
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -23,7 +24,7 @@ from rich.progress import (
 from rich.table import Table
 
 from ..config import AccountConfig, find_eml_root, load_config
-from ..imap import FilterConfig, IMAPClient
+from ..imap import IMAPClient
 from ..index import FileIndex
 from ..layouts.path_template import content_hash
 from ..storage import MessageStorage, get_msgs_db_path
@@ -107,6 +108,28 @@ def search_server_uids(
     return matches
 
 
+ADDRESS_FIELDS = ["FROM", "TO", "CC", "BCC", "DELIVERED-TO", "X-APPARENTLY-TO", "X-ORIGINAL-TO", "ENVELOPE-TO", "RESENT-TO", "RESENT-CC"]
+ADDRESS = re.compile(rb"[\w.+'=-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def addressed_uids(client, uids: list[bytes], addresses: tuple[str, ...]) -> list[bytes]:
+    """The UIDs of messages from, to, cc'ing or bcc'ing one of `addresses`, or delivered to it (by Bcc or a list).
+
+    Matched here, on the fetched headers, rather than by the server's SEARCH: servers match differently,
+    and some (Yahoo) stop at 1,000 results without saying so. Delivery headers count where the server serves them
+    (Yahoo leaves its `X-Apparently-To` out of header fetches). An address starting with `@` matches its whole domain.
+    """
+    exact = {a.lower() for a in addresses if not a.startswith("@")}
+    domains = tuple(a.lower() for a in addresses if a.startswith("@"))
+    headers = client.fetch_header_fields(uids, ADDRESS_FIELDS) if uids else {}
+
+    def wanted(raw: bytes) -> bool:
+        found = {m.decode("latin-1").lower() for m in ADDRESS.findall(raw)}
+        return bool(found & exact) or any(a.endswith(domains) for a in found)
+
+    return [u for u in uids if wanted(headers.get(int(u), b""))]
+
+
 def pull_folder(
     client: IMAPClient,
     src_folder: str,
@@ -131,8 +154,9 @@ def pull_folder(
     jobs: int = 1,
     acct = None,
     search: str | None = None,
+    addresses: tuple[str, ...] = (),
 ) -> tuple[int, int, int, bool]:
-    """Pull messages from a single folder (only those matching the IMAP SEARCH `search`, if given).
+    """Pull messages from a single folder (only those matching the IMAP SEARCH `search`, and from/to one of `addresses`, if given).
 
     Returns (fetched, skipped, failed, aborted).
     """
@@ -227,6 +251,10 @@ def pull_folder(
                 echo(f"Incremental sync: {len(uids):,} new UIDs to check")
             else:
                 echo("Full sync (no prior pulls)")
+
+    if addresses:
+        uids = addressed_uids(client, uids, addresses)
+        echo(f"From/to {', '.join(addresses)}: {len(uids):,}")
 
     if limit:
         uids = uids[:limit]
@@ -582,7 +610,7 @@ def pull_folder(
 
 @click.command(no_args_is_help=True)
 @require_init
-@option('-a', '--address', multiple=True, help="Only pull messages to, from or cc'ing this address (repeatable; with -s, both must match)")
+@option('-a', '--address', multiple=True, help="Only pull messages from, to, cc'ing or bcc'ing this address, or delivered to it by Bcc or a list (repeatable; `@example.org` = a whole domain; matched on the headers here, not by the server's SEARCH; with -s, both must match)")
 @option('-b', '--batch', 'checkpoint_interval', default=100, help="Save progress every N messages")
 @option('-e', '--max-errors', default=5, help="Consecutive errors before reconnect/abort (default 5)")
 @option('-f', '--folder', type=str, multiple=True, help="Folder(s) to pull (default: all folders)")
@@ -593,7 +621,7 @@ def pull_folder(
 @option('-p', '--password', help="IMAP password (overrides account)")
 @option('-R', '--reconnect-min', default=100, help="Min msgs after reconnect before allowing another (0=disable)")
 @option('-r', '--retry', is_flag=True, help="Retry previously failed UIDs only")
-@option('-s', '--search', help='Only pull messages matching this IMAP SEARCH (e.g. \'FROM "x@example.org"\'; Gmail: \'X-GM-RAW "<Gmail search>"\')')
+@option('-s', '--search', help='Only pull messages matching this IMAP SEARCH (e.g. \'FROM "x@example.org"\'; Gmail: \'X-GM-RAW "<Gmail search>"\'). Servers differ: Gmail matches whole words, Yahoo stops at 1,000 results')
 @tag_option
 @option('-T', '--cache-ttl', type=int, default=60, help="UID cache TTL in minutes (default 60, 0 = always refresh)")
 @option('-u', '--user', help="IMAP username (overrides account)")
@@ -636,7 +664,6 @@ def pull(
       eml pull gmail -f my-label                             # A Gmail label is a folder
     """
     # One IMAP SEARCH for both filters (criteria in sequence must all match)
-    search = " ".join([*([FilterConfig(addresses=list(address)).build_imap_query()] if address else []), *([search] if search else [])]) or None
 
     # Auto-select account if not provided
     if not account:
@@ -774,6 +801,7 @@ def pull(
                     jobs=1,
                     acct=acct,
                     search=search,
+                    addresses=address,
                 )
                 totals["fetched"] += fetched
                 totals["skipped"] += skipped
@@ -925,6 +953,9 @@ def pull(
                         uids = all_server_uids
                     else:
                         uids = [u for u in all_server_uids if int(u) not in pulled_uids]
+
+                if address:
+                    uids = addressed_uids(worker_client, uids, address)
 
                 if limit:
                     uids = uids[:limit]

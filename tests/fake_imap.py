@@ -42,12 +42,16 @@ def matches(criteria: str, msg: email.message.Message) -> bool:
 
 
 class FakeServer:
-    """`folders[name][uid]` is a message. `fail_next(n)` makes the next `n` commands raise, as on a dropped connection."""
+    """`folders[name][uid]` is a message. `fail_next(n)` makes the next `n` commands raise, as on a dropped connection.
+
+    `search_limit` caps what a SEARCH other than `ALL` returns, as Yahoo's does (at 1,000).
+    """
 
     def __init__(self, folders: dict[str, list[FakeMessage]] | None = None):
         self.folders = {name: dict(enumerate(msgs, 1)) for name, msgs in (folders or {}).items()}
         self.logins = 0
         self.failures = 0
+        self.search_limit: int | None = None
 
     def fail_next(self, n: int):
         self.failures = n
@@ -99,7 +103,15 @@ class FakeServer:
                 return len(self.selected), 1
 
             def search(self, criteria: str) -> list[bytes]:
-                return [str(uid).encode() for uid, m in self.selected.items() if matches(criteria, email.message_from_bytes(m.raw))]
+                found = [str(uid).encode() for uid, m in self.selected.items() if matches(criteria, email.message_from_bytes(m.raw))]
+                return found if criteria == "ALL" or server.search_limit is None else found[:server.search_limit]
+
+            def fetch_header_fields(self, uids, fields: list[str]) -> dict[int, bytes]:
+                out = {}
+                for uid in map(int, uids):
+                    h = email.message_from_bytes(self.selected[uid].raw)
+                    out[uid] = "".join(f"{k}: {v}\r\n" for k, v in h.items() if k.lower() in {f.lower() for f in fields}).encode()
+                return out
 
             def fetch_state(self, uids) -> dict[int, tuple[list[str], str | None]]:
                 return {int(uid): (sorted(self.selected[int(uid)].flags), self.selected[int(uid)].internal_date) for uid in uids}

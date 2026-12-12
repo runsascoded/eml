@@ -63,21 +63,35 @@ def addressed(n: int, headers: dict[str, str]) -> FakeMessage:
     return FakeMessage(f"Message-ID: <{n}@x.invalid>\nDate: Tue, 1 Dec 2026 10:0{n}:00 +0000\n{lines}Subject: Message {n}\n\nBody {n}\n".encode())
 
 
+@mark.parametrize("jobs", ["1", "2"])
 @mark.parametrize("args, expected", [
-    (["-a", "sam@x.invalid"], [1, 2, 4]),
-    (["-a", "sam@x.invalid", "-a", "kim@x.invalid"], [1, 2, 3, 4]),
+    (["-a", "sam@x.invalid"], [1, 2, 4, 6, 7]),
+    (["-a", "SAM@x.invalid", "-a", "kim@x.invalid"], [1, 2, 3, 4, 6, 7]),
     (["-a", "sam@x.invalid", "-s", 'SUBJECT "message 4"'], [4]),
+    (["-a", "@y.invalid"], [8]),
 ])
-def test_address_pulls_mail_to_from_or_cc_it(server: FakeServer, args: list[str], expected: list[int]):
+def test_address_pulls_mail_from_to_or_delivered_to_it(server: FakeServer, jobs: str, args: list[str], expected: list[int]):
+    """Delivery headers name an address that got the message by Bcc or a list; `@domain` matches any address there."""
     server.folders["Inbox"] = dict(enumerate([
         addressed(1, {"From": "pat@x.invalid", "To": "sam@x.invalid"}),
         addressed(2, {"From": "pat@x.invalid", "To": "kim@x.invalid", "Cc": "Sam <sam@x.invalid>"}),
         addressed(3, {"From": "pat@x.invalid", "To": "kim@x.invalid"}),
         addressed(4, {"From": "sam@x.invalid", "To": "pat@x.invalid"}),
-        addressed(5, {"From": "pat@x.invalid", "To": "lee@x.invalid"}),
+        addressed(5, {"From": "pat@x.invalid", "To": "lee@x.invalid, isam@x.invalid"}),
+        addressed(6, {"From": "pat@x.invalid", "To": "list@x.invalid", "Delivered-To": "sam@x.invalid"}),
+        addressed(7, {"From": "pat@x.invalid", "To": "list@x.invalid", "X-Apparently-To": "sam@x.invalid via 192.0.2.1; Tue, 1 Dec 2026 10:07:00 +0000"}),
+        addressed(8, {"From": "pat@y.invalid", "To": "lee@x.invalid"}),
     ], 1))
-    result = pull("-f", "Inbox", *args)
+    result = pull("-j", jobs, "-f", "Inbox", *args)
     assert [result.exit_code, local()] == [0, [f"Inbox/message_{n}.eml" for n in expected]]
+
+
+def test_address_gets_every_match_from_a_server_whose_search_stops_early(server: FakeServer):
+    """Yahoo's SEARCH returns at most 1,000 results, without saying so."""
+    server.search_limit = 1
+    server.folders["Inbox"] = {n: addressed(n, {"From": "pat@x.invalid", "To": "sam@x.invalid"}) for n in (1, 2, 3)}
+    result = pull("-f", "Inbox", "-a", "sam@x.invalid")
+    assert [result.exit_code, local()] == [0, ["Inbox/message_1.eml", "Inbox/message_2.eml", "Inbox/message_3.eml"]]
 
 
 def test_gives_up_when_the_connection_stays_down(server: FakeServer):

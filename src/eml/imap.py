@@ -358,6 +358,21 @@ class IMAPClient:
                 ))
         return out
 
+    def fetch_header_fields(self, uids: list[bytes | int], fields: list[str], batch_size: int = 1000) -> dict[int, bytes]:
+        """These header fields (raw, as the server has them) of messages in the selected folder, by UID."""
+        out = {}
+        ordered = sorted(int(uid) for uid in uids)
+        for i in range(0, len(ordered), batch_size):
+            uid_set = ",".join(map(str, ordered[i:i + batch_size]))
+            typ, data = self.conn.uid("FETCH", uid_set, f"(BODY.PEEK[HEADER.FIELDS ({' '.join(fields)})])")
+            if typ != "OK":
+                raise RuntimeError(f"Failed to fetch header fields: {data}")
+            for item, after in zip(data, [*data[1:], None]):
+                if isinstance(item, tuple):
+                    attrs = item[0] + (after if isinstance(after, bytes) else b"")  # UID may follow the literal
+                    out[int(re.search(rb"UID (\d+)", attrs)[1])] = item[1]
+        return out
+
     def add_flag(self, uids: list[int], flag: str, batch_size: int = 1000) -> None:
         """Set a flag on messages in the selected folder (selected with `readonly=False`)."""
         for i in range(0, len(uids), batch_size):
